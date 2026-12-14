@@ -86,7 +86,7 @@ A complete signing example is in [Sign and publish](#sign-and-publish).
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/` | HTML status dashboard. |
-| `GET` | `/ui/{path}` | Status-page assets (embedded in the binary; used by `GET /`). |
+| `GET` | `/ui/{path}` | Status-page assets (embedded in the binary; used by `GET /`). `Cache-Control: public, max-age=259200` (three days) with a strong `ETag`; `If-None-Match` → `304`. `GET /` itself stays `no-store` so a redeploy is picked up immediately — returning browsers may still serve cached assets until they expire (hard reload bypasses). |
 | `GET` | `/api/v1` | JSON route index. |
 | `GET` | `/api/v1/openapi.json` | OpenAPI 3.1 document (public routes only). |
 | `GET` | `/openapi.json` | Same OpenAPI document (alias). |
