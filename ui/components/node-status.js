@@ -54,6 +54,7 @@ export default {
         : 'Set SYNC on the relay to start replicating.';
     });
     const peerDotClass = computed(() => (erroredPeers.value.length ? 'bad' : peers.value.length ? 'live' : ''));
+    const linkState = computed(() => (node.error ? (node.data ? 'stale' : 'offline') : 'live'));
 
     const battery = computed(() => data.value.peers?.local_battery ?? null);
     const pct = computed(() => (battery.value && battery.value.max > 0
@@ -81,7 +82,7 @@ export default {
     });
 
     return {
-      peers, peerStateText, peerStateDetail, peerDotClass, configuredPeers,
+      peers, peerStateText, peerStateDetail, peerDotClass, configuredPeers, linkState,
       battery, pct, pctText, battMode, batteryWarn, batterySub, evicting,
       nodeId, nodeShort, mark, eventsSub, blobsSub,
       eventsText: computed(() => fmtCount(data.value.events?.live ?? 0)),
@@ -96,7 +97,7 @@ export default {
           <span class="meta sec-id">
             <span class="node-mark" v-html="mark" :title="nodeId"></span>
             <code v-if="nodeShort">{{ nodeShort }}</code>
-            <span class="live-tag">live</span>
+            <span class="live-tag" :class="{ 'is-stale': linkState !== 'live' }">{{ linkState }}</span>
           </span>
         </div>
         <p class="nc-summary">This node replicates with <strong>{{ peers.length }} of {{ configuredPeers }} configured peers</strong> — battery at <strong>{{ pctText }}</strong> in <strong>{{ battMode }}</strong> mode, holding <strong>{{ eventsText }}</strong> events and <strong>{{ blobsText }}</strong> blobs.</p>

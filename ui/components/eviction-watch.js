@@ -83,7 +83,7 @@ export default {
         </div>
         <div class="ev-main">
           <template v-if="event">
-            <p class="ev-lede">When storage fills, Rabta removes the highest-burden event first — <strong>{{ reclaimText }}</strong> of reclaimable bytes held for <strong>{{ remainingText }}</strong> more hours, an eviction weight of <strong>{{ weightBig }}&nbsp;B&middot;h</strong>. This event carries that burden right now.</p>
+            <p class="ev-lede">When storage fills, Rabta removes the highest-burden event first — <strong>{{ reclaimText }}</strong> reclaimable, held with <strong>{{ remainingText }}</strong> of lifetime left, an eviction weight of <strong>{{ weightBig }}&nbsp;B&middot;h</strong>. This event carries that burden right now.</p>
             <div class="ev-stats">
               <div class="ev-stat is-hero">
                 <b class="ev-big" :title="weightText != null ? weightText + ' B·h' : ''">{{ weightBig }}<small>B&middot;h</small></b>

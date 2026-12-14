@@ -22,7 +22,8 @@ export function startNodePolling(intervalMs = 5000) {
   if (started) return;
   started = true;
   refreshNode();
-  setInterval(refreshNode, intervalMs);
+  // Hidden tabs don't poll; the visibilitychange handler refreshes on return.
+  setInterval(() => { if (!document.hidden) refreshNode(); }, intervalMs);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshNode();
   });

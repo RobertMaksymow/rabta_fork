@@ -33,7 +33,7 @@ const CAPS = [
     id: 'battery',
     title: 'Battery',
     desc: 'Writes spend a regenerating budget: a built-in rate limit instead of an account system.',
-    chip: 'REGEN=2905/s',
+    chip: 'REGEN=1000–4000/s',
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="16" height="8" rx="2"/><path d="M21 11v2M6 11v2"/></svg>',
   },
   {

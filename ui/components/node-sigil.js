@@ -80,7 +80,7 @@ export default {
           <div class="foot-row"><span>Container</span><a href="https://github.com/besoeasy/rabta/pkgs/container/rabta" target="_blank" rel="noopener noreferrer">ghcr.io/besoeasy/rabta &#8599;</a></div>
           <div class="foot-row"><span>Releases</span><a href="https://github.com/besoeasy/rabta/releases" target="_blank" rel="noopener noreferrer">rabta releases &#8599;</a></div>
           <div class="foot-docker">
-            <span>docker run -d --name rabta -p 127.0.0.1:3232:3232 -v rabta-data:/data ghcr.io/besoeasy/rabta:latest</span>
+            <span>docker run -d --name rabta -p 127.0.0.1:3232:3232 -v rabta-data:/data -e STORAGE=20GB ghcr.io/besoeasy/rabta:latest</span>
             <button class="foot-dockcp" type="button" :aria-label="dockerLabel === 'failed' ? 'Copy failed' : 'Copy docker run command'" @click="copyDocker">{{ dockerLabel }}</button>
           </div>
           <a class="foot-cta" :href="repoUrl" target="_blank" rel="noopener noreferrer">Star on GitHub &#8599;</a>
@@ -89,7 +89,7 @@ export default {
       </div>
       <div class="foot-links">
         <div class="foot-id">
-          <div class="foot-matrix" role="img" aria-label="Node ID matrix">
+          <div class="foot-matrix" role="img" :aria-label="nodeId ? 'Node identity matrix for node ' + nodeId.slice(0, 8) + '…' : 'Node identity matrix'">
             <span v-for="(c, i) in matrix" :key="i" class="foot-cell" :class="{ on: c.on }" :style="c.on ? { background: c.color, borderColor: c.color } : {}"></span>
           </div>
           <div class="foot-idtext">

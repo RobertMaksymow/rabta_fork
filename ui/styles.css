@@ -162,7 +162,7 @@
   .vitals-ops{display:flex;flex-wrap:wrap;gap:6px 0;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-family:var(--mono);font-size:0.5625rem;letter-spacing:.1em;color:var(--muted)}
   .vitals-ops span{padding:0 14px;border-left:1px solid var(--line2)}
   .vitals-ops span:first-child{padding-left:0;border-left:0}
-  .vitals-ops em{font-style:normal;text-transform:uppercase;color:rgba(245,245,247,.38)}
+  .vitals-ops em{font-style:normal;text-transform:uppercase}
 
   /* ---------- console: ledger layout (header, summary, peers | battery + data) ---------- */
   .console-wrap{position:relative;padding:clamp(28px,4vw,48px) 0 8px}
@@ -291,8 +291,10 @@
   .sec-head select:hover{color:var(--ink);border-color:rgba(255,255,255,.22)}
   .sec-head select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .sec-head select option{background:var(--bg);color:var(--ink)}
-  .sec-head .live-tag{display:inline-flex;align-items:center;gap:6px;font-size:0.5625rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--green)}
-  .sec-head .live-tag::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--green);animation:ev-blink 2s ease-in-out infinite}
+  .sec-head .live-tag,.nc-head .live-tag{display:inline-flex;align-items:center;gap:6px;font-size:0.5625rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--green)}
+  .sec-head .live-tag::before,.nc-head .live-tag::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--green);animation:ev-blink 2s ease-in-out infinite}
+  .sec-head .live-tag.is-stale,.nc-head .live-tag.is-stale{color:var(--amber)}
+  .sec-head .live-tag.is-stale::before,.nc-head .live-tag.is-stale::before{background:var(--amber);animation:none}
   .grid-section .board-meta{margin-top:14px}
   .grid-back{margin-top:18px;font-family:var(--mono);font-size:0.59375rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase}
   .grid-back a{color:var(--blue)}
@@ -558,6 +560,7 @@
   @media (pointer:coarse){
     .copy-button,.foot-idtext .cp,.foot-dockcp{min-height:32px;padding:8px 12px}
     .sec-head select{min-height:28px}
+    .width-picker input{min-height:28px}
   }
   @media (prefers-reduced-motion:reduce){
     *,*::before,*::after{animation:none!important;transition:none!important}

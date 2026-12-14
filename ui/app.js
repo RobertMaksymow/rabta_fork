@@ -17,7 +17,7 @@ const App = {
   setup() {
     startNodePolling();
     const versionText = computed(() => (node.data?.version ? 'v' + node.data.version : 'v…'));
-    const online = computed(() => node.data != null);
+    const online = computed(() => node.data != null && !node.error);
     const onlineText = computed(() => (online.value ? 'Node online' : 'Connecting…'));
     const uptimeValue = computed(() => (node.data?.uptime_s != null ? fmtUptime(node.data.uptime_s) : ''));
     return { versionText, online, onlineText, uptimeValue };

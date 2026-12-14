@@ -44,6 +44,7 @@ pub(crate) const UI_UNVERSIONED_CACHE_CONTROL: &str = "public, max-age=259200";
 
 /// Every embedded asset, in the form `GET /ui/{path}` accepts the path.
 const UI_ASSET_PATHS: &[&str] = &[
+    "favicon.svg",
     "styles.css",
     "app.js",
     "lib/vue.js",
@@ -90,6 +91,10 @@ pub async fn index() -> axum::response::Response {
 /// served (see [`ui_assets`]).
 fn ui_asset_lookup(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
+        "favicon.svg" => Some((
+            "image/svg+xml",
+            include_bytes!("../../ui/favicon.svg"),
+        )),
         "styles.css" => Some((
             "text/css; charset=utf-8",
             include_bytes!("../../ui/styles.css"),
