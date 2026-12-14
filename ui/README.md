@@ -3,7 +3,7 @@
 The Rabta dashboard: one Vue 3 app served by the Rust binary at `/`.
 
 Everything here is embedded into the binary at build time by
-`src/api/misc.rs` and served from `/ui/…`, so the node needs no Node
+`src/api/ui.rs` and served from `/ui/…`, so the node needs no Node
 toolchain, package manager, or network access at runtime.
 
 ## Layout
@@ -32,6 +32,12 @@ uses the global build so it can compile in-DOM templates without a bundler.
 
 - Components use `template` strings and the global `Vue` build; there is no
   build step.
+- Module imports must stay static relative specifiers
+  (`import … from './…'`, `../…`). The server rewrites them — transitively,
+  hashing each target's served bytes — to versioned URLs
+  (`/ui/…?v=<hash>`) so browsers can cache assets immutably while deploys
+  still take effect on the next page load. Do not build specifiers
+  dynamically (`import(variable)` is not rewritten).
 - Prefer the existing CSS classes over new styles; the design language lives
   in `styles.css`.
 - The shared canvas owns an imperative drawing loop inside its component;

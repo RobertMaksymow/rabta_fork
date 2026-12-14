@@ -1,10 +1,9 @@
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 #[cfg(test)]
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use super::AppState;
 use super::dto;
@@ -17,179 +16,6 @@ use crate::sync::battery::{
 
 fn endpoint(method: &str, path: &str) -> String {
     format!("{method} {}", routes::api_url(path))
-}
-
-/// Self-contained node status page (no external assets), embedded at build time.
-pub const INDEX_HTML: &str = include_str!("../../ui/index.html");
-
-/// `GET /` — self-contained HTML status page (UI only).
-pub async fn index() -> axum::response::Response {
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            // The page is rebuilt with the binary; browsers must not serve
-            // a stale copy after an upgrade.
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        INDEX_HTML,
-    )
-        .into_response()
-}
-
-/// `GET /ui/{path}` — dashboard assets embedded at build time.
-///
-/// Everything the page needs ships inside the binary: Vue and tweetnacl are
-/// vendored under `ui/vendor/`, never loaded from a CDN.
-fn ui_asset_lookup(path: &str) -> Option<(&'static str, &'static [u8])> {
-    match path {
-        "styles.css" => Some((
-            "text/css; charset=utf-8",
-            include_bytes!("../../ui/styles.css"),
-        )),
-        "app.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/app.js"),
-        )),
-        "lib/vue.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/lib/vue.js"),
-        )),
-        "lib/format.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/lib/format.js"),
-        )),
-        "lib/store.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/lib/store.js"),
-        )),
-        "lib/copy.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/lib/copy.js"),
-        )),
-        "lib/motion.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/lib/motion.js"),
-        )),
-        "lib/sigil.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/lib/sigil.js"),
-        )),
-        "components/vitals-grid.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/vitals-grid.js"),
-        )),
-        "components/storage-panel.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/storage-panel.js"),
-        )),
-        "components/eviction-watch.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/eviction-watch.js"),
-        )),
-        "components/sync-battery.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/sync-battery.js"),
-        )),
-        "components/recent-events.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/recent-events.js"),
-        )),
-        "components/node-status.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/node-status.js"),
-        )),
-        "components/protocol-strip.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/protocol-strip.js"),
-        )),
-        "components/shared-canvas.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/shared-canvas.js"),
-        )),
-        "components/agent-prompt.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/agent-prompt.js"),
-        )),
-        "components/node-sigil.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/node-sigil.js"),
-        )),
-        "vendor/vue.global.prod.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/vendor/vue.global.prod.js"),
-        )),
-        "vendor/tweetnacl.min.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/vendor/tweetnacl.min.js"),
-        )),
-        _ => None,
-    }
-}
-
-/// How long browsers may reuse a dashboard asset without revalidating:
-/// three days (3 × 24 × 3600). The assets are embedded at build time and
-/// the UI changes only on redeploy, so a fresh copy costs ~300 KB of
-/// re-downloads (158 KB of it Vue alone) on every page load for nothing.
-/// The HTML shell stays `no-store` (see [`index`]); after this window the
-/// ETag below revalidates with a body-less `304` while the asset is
-/// unchanged. Trade-off: after a redeploy a returning browser may keep
-/// serving the previous assets until their three days expire — a hard
-/// reload bypasses that.
-pub(crate) const UI_CACHE_CONTROL: &str = "public, max-age=259200";
-
-/// Strong validator for one embedded asset: the quoted SHA-256 of its
-/// bytes, so it changes exactly when the asset does.
-fn ui_asset_etag(bytes: &[u8]) -> String {
-    format!("\"{}\"", hex::encode(Sha256::digest(bytes)))
-}
-
-fn ui_etag_matches(headers: &HeaderMap, etag: &str) -> bool {
-    let Some(im) = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-    else {
-        return false;
-    };
-    let bare = etag.trim_matches('"');
-    im.split(',').any(|p| {
-        let p = p.trim().strip_prefix("W/").unwrap_or(p.trim());
-        p == "*" || p == etag || p == bare
-    })
-}
-
-/// `GET /ui/{path}` — serve one embedded dashboard asset.
-///
-/// Cached by browsers for three days (`public, max-age=259200`) with a
-/// strong ETag: once stale, `If-None-Match` answers `304` with no body
-/// while the bytes are unchanged.
-pub async fn ui_asset(
-    axum::extract::Path(path): axum::extract::Path<String>,
-    headers: HeaderMap,
-) -> axum::response::Response {
-    match ui_asset_lookup(&path) {
-        Some((content_type, bytes)) => {
-            let etag = ui_asset_etag(bytes);
-            let etag_value = header::HeaderValue::from_str(&etag)
-                .unwrap_or_else(|_| header::HeaderValue::from_static("\"\""));
-            if ui_etag_matches(&headers, &etag) {
-                return axum::response::Response::builder()
-                    .status(StatusCode::NOT_MODIFIED)
-                    .header(header::ETAG, etag_value)
-                    .header(header::CACHE_CONTROL, UI_CACHE_CONTROL)
-                    .body(axum::body::Body::empty())
-                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-            }
-            axum::response::Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, content_type)
-                .header(header::CACHE_CONTROL, UI_CACHE_CONTROL)
-                .header(header::ETAG, etag_value)
-                .body(axum::body::Body::from(bytes))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-        }
-        None => crate::error::ApiError::not_found("no such asset").into_response(),
-    }
 }
 
 /// `GET /api/v1/` — JSON route index for API clients.
@@ -741,19 +567,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn index_is_html_only_and_api_index_is_json() {
+    async fn api_index_is_json() {
         let (n, dir) = test_state("index-routes");
-        let res = index().await;
-        assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(
-            res.headers()
-                .get(header::CONTENT_TYPE)
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "text/html; charset=utf-8"
-        );
-
         let Json(body) = api_index(State(n.clone())).await;
         assert_eq!(body.service, "rabta");
         assert!(body.routes.contains_key("GET /api/v1/health"));
@@ -799,105 +614,5 @@ mod tests {
             Some("JSON route index")
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn ui_assets_cache_for_three_days_and_revalidate_by_etag() {
-        // The shell stays uncached so a redeploy is picked up immediately;
-        // only the (almost never changing) assets get the three-day window.
-        let shell = index().await;
-        assert_eq!(
-            shell.headers().get(header::CACHE_CONTROL).unwrap(),
-            "no-store"
-        );
-
-        for path in ["app.js", "styles.css", "vendor/vue.global.prod.js"] {
-            let res = ui_asset(axum::extract::Path(path.to_string()), HeaderMap::new()).await;
-            assert_eq!(res.status(), StatusCode::OK, "{path}");
-            assert_eq!(
-                res.headers().get(header::CACHE_CONTROL).unwrap(),
-                "public, max-age=259200",
-                "{path}"
-            );
-            let etag = res
-                .headers()
-                .get(header::ETAG)
-                .expect("asset must carry an ETag")
-                .to_str()
-                .unwrap()
-                .to_owned();
-            assert!(
-                etag.starts_with('"') && etag.ends_with('"'),
-                "{path}: {etag}"
-            );
-            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
-                .await
-                .unwrap();
-            assert!(!body.is_empty(), "{path}");
-
-            // Revalidation with the current ETag: 304, no body, same headers.
-            let mut headers = HeaderMap::new();
-            headers.insert(header::IF_NONE_MATCH, etag.parse().unwrap());
-            let res = ui_asset(axum::extract::Path(path.to_string()), headers).await;
-            assert_eq!(res.status(), StatusCode::NOT_MODIFIED, "{path}");
-            assert_eq!(
-                res.headers().get(header::CACHE_CONTROL).unwrap(),
-                "public, max-age=259200",
-                "{path}"
-            );
-            assert_eq!(
-                res.headers().get(header::ETAG).unwrap(),
-                etag.as_str(),
-                "{path}"
-            );
-            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
-                .await
-                .unwrap();
-            assert!(body.is_empty(), "{path}");
-
-            // A stale (non-matching) ETag still gets the full body.
-            let mut headers = HeaderMap::new();
-            headers.insert(header::IF_NONE_MATCH, "\"deadbeef\"".parse().unwrap());
-            let res = ui_asset(axum::extract::Path(path.to_string()), headers).await;
-            assert_eq!(res.status(), StatusCode::OK, "{path}");
-        }
-
-        let missing = ui_asset(axum::extract::Path("nope.js".to_string()), HeaderMap::new()).await;
-        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[test]
-    fn status_page_is_self_contained() {
-        // No external origins: the page only uses assets served by this binary.
-        for needle in [
-            "https://unpkg.com",
-            "cdn.jsdelivr",
-            "cdnjs",
-            "fonts.googleapis",
-        ] {
-            assert!(
-                !INDEX_HTML.contains(needle),
-                "index must not reference {needle}"
-            );
-        }
-        assert!(INDEX_HTML.contains("/ui/vendor/vue.global.prod.js"));
-        assert!(INDEX_HTML.contains("/ui/vendor/tweetnacl.min.js"));
-        assert!(INDEX_HTML.contains("/ui/app.js"));
-        assert!(INDEX_HTML.contains("/ui/styles.css"));
-
-        // Every /ui/ reference in the page resolves to an embedded asset.
-        let mut checked = 0;
-        for part in INDEX_HTML.split("/ui/").skip(1) {
-            let path = part.split(['"', '\'', ')']).next().unwrap_or("");
-            if path.is_empty() || path.contains('<') {
-                continue;
-            }
-            assert!(
-                ui_asset_lookup(path).is_some(),
-                "missing embedded asset: /ui/{path}"
-            );
-            checked += 1;
-        }
-        assert!(checked >= 4);
     }
 }

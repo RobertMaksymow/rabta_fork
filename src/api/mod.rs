@@ -6,6 +6,7 @@ pub mod misc;
 pub mod openapi;
 pub mod routes;
 pub mod sync;
+pub mod ui;
 
 use std::sync::Arc;
 
