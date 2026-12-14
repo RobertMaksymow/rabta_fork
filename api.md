@@ -86,7 +86,7 @@ A complete signing example is in [Sign and publish](#sign-and-publish).
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/` | HTML status dashboard. |
-| `GET` | `/ui/{path}` | Status-page assets (embedded in the binary; used by `GET /`). Assets are referenced with a content version (`?v=<hash of the bytes served>`), in the shell and in rewritten module imports: a matching `?v=` gets `Cache-Control: public, max-age=31536000, immutable` (the URL is content-addressed, so its bytes never change) plus a strong `ETag` (`If-None-Match` → `304`). A bare or stale-version URL is mutable and gets `public, max-age=259200` instead. `GET /` itself stays `no-store` — it is the freshness point that points at the current versioned URLs, so a redeploy takes effect on the next page load. |
+| `GET` | `/ui/{path}` | Status-page assets (embedded in the binary; used by `GET /`). Assets are referenced with a content version (`?v=<hash of the bytes served>`), in the shell and in rewritten module imports: a matching `?v=` gets `Cache-Control: public, max-age=31536000, immutable` (the URL is content-addressed, so its bytes never change) plus a strong `ETag` (`If-None-Match` → `304`). A bare or stale-version URL is mutable and gets `public, max-age=259200` instead. `GET /` itself stays `no-store` — it is the freshness point that points at the current versioned URLs, so a redeploy takes effect on the next page load — and it carries `<link rel="modulepreload">` hints for every module reachable from `app.js`, so the graph fetches in parallel instead of waterfalling. |
 | `GET` | `/api/v1` | JSON route index. |
 | `GET` | `/api/v1/openapi.json` | OpenAPI 3.1 document (public routes only). |
 | `GET` | `/openapi.json` | Same OpenAPI document (alias). |

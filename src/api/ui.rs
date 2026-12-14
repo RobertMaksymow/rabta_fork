@@ -11,12 +11,18 @@
 //! deploy takes effect on the next page load, when the fresh shell
 //! points at the new URLs.
 //!
+//! The shell also carries `<link rel="modulepreload">` hints for every
+//! module reachable from `app.js` (derived from the import graph at
+//! build time), so the browser fetches the whole graph in parallel
+//! instead of waterfalling app → components → lib across round trips.
+//! On repeat loads the hints simply hit the immutable cache.
+//!
 //! Fallbacks keep non-versioned requests correct: a bare `/ui/<path>`
 //! (or a stale `?v=` that no longer matches) is served the current
 //! bytes with a bounded three-day max-age and the usual ETag
 //! revalidation, instead of pinning mutable bytes as immutable.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use axum::http::{HeaderMap, StatusCode, Uri, header};
@@ -236,6 +242,57 @@ fn preceded_by_keyword(src: &str, quote_idx: usize, keyword: &str) -> bool {
         .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
 }
 
+/// Static import specifiers in one module source, in the same
+/// `from '<spec>'` / `import '<spec>'` sense [`rewrite_imports`] uses.
+fn import_specifiers(src: &str) -> Vec<&str> {
+    let mut specs = Vec::new();
+    let mut i = 0;
+    while i < src.len() {
+        let ch = src[i..].chars().next().unwrap_or('\0');
+        if (ch == '\'' || ch == '"')
+            && (preceded_by_keyword(src, i, "from") || preceded_by_keyword(src, i, "import"))
+            && let Some(end) = src[i + 1..].find(ch)
+        {
+            specs.push(&src[i + 1..i + 1 + end]);
+            i += 1 + end + 1;
+            continue;
+        }
+        i += ch.len_utf8();
+    }
+    specs
+}
+
+/// Every module reachable from the entry module, following the raw
+/// import graph. Returned in [`UI_ASSET_PATHS`] order for deterministic
+/// output. The entry itself is excluded: the shell loads it with a
+/// plain module `<script>`, so preloading it would only duplicate.
+fn reachable_module_preloads() -> Vec<String> {
+    const ENTRY: &str = "app.js";
+    let mut seen: HashSet<String> = HashSet::from([ENTRY.to_owned()]);
+    let mut stack = vec![ENTRY.to_owned()];
+    while let Some(path) = stack.pop() {
+        let Some((_, raw)) = ui_asset_lookup(&path) else {
+            continue;
+        };
+        let Ok(src) = std::str::from_utf8(raw) else {
+            continue;
+        };
+        for spec in import_specifiers(src) {
+            if let Some(resolved) = resolve_import(&path, spec)
+                && is_module(&resolved)
+                && seen.insert(resolved.clone())
+            {
+                stack.push(resolved);
+            }
+        }
+    }
+    UI_ASSET_PATHS
+        .iter()
+        .filter(|path| **path != ENTRY && seen.contains(**path))
+        .map(|path| (*path).to_owned())
+        .collect()
+}
+
 /// Rewrite static import specifiers (`from '<spec>'`, `import '<spec>'`)
 /// in one module to versioned absolute URLs. The current UI uses only
 /// `from '<relative>.js'` forms (see `ui/README.md`); anything else —
@@ -323,7 +380,9 @@ struct ServedAsset {
 }
 
 struct UiAssets {
-    /// The shell with every `/ui/…` reference versioned.
+    /// The shell with every `/ui/…` reference versioned and
+    /// `modulepreload` hints for the transitive module graph injected
+    /// into `<head>`.
     html: String,
     assets: HashMap<String, ServedAsset>,
 }
@@ -361,6 +420,24 @@ fn build_ui_assets() -> UiAssets {
         let version = &assets[*path].version;
         html = html.replace(&format!("/ui/{path}"), &format!("/ui/{path}?v={version}"));
     }
+    // Flatten the module waterfall: hint every reachable module (the
+    // entry is loaded by its own <script> tag) so the browser starts
+    // fetching components/lib while the shell is still parsing.
+    let module_preloads = reachable_module_preloads();
+    let hints: String = module_preloads
+        .iter()
+        .map(|path| {
+            format!(
+                "<link rel=\"modulepreload\" href=\"/ui/{path}?v={}\">\n",
+                assets[path].version
+            )
+        })
+        .collect();
+    html = if html.contains("</head>") {
+        html.replacen("</head>", &format!("{hints}</head>"), 1)
+    } else {
+        format!("{html}{hints}")
+    };
     UiAssets { html, assets }
 }
 
@@ -469,6 +546,60 @@ mod tests {
             let versioned = format!("/ui/{path}?v={}", assets.assets[path].version);
             assert!(html.contains(&versioned), "{path} not versioned in shell");
         }
+    }
+
+    /// The shell preloads exactly the modules reachable from `app.js`
+    /// (entry excluded — its own `<script>` loads it), each once, with
+    /// the served version, and the hints sit in `<head>` ahead of the
+    /// module script so fetching starts during the initial parse.
+    #[tokio::test]
+    async fn shell_modulepreload_hints_cover_transitive_graph() {
+        let html = String::from_utf8(body_bytes(index().await).await).unwrap();
+        let assets = ui_assets();
+
+        // Independently re-derive the reachable set from the raw import
+        // graph (split-based, not the production specifier scanner).
+        let mut reachable: HashSet<String> = HashSet::from(["app.js".to_owned()]);
+        let mut stack = vec!["app.js".to_owned()];
+        while let Some(path) = stack.pop() {
+            let (_, raw) = ui_asset_lookup(&path).unwrap();
+            let text = std::str::from_utf8(raw).unwrap();
+            for spec in text.split("from '").skip(1) {
+                let spec = spec.split('\'').next().unwrap();
+                let resolved = resolve_import(&path, spec).unwrap();
+                if reachable.insert(resolved.clone()) {
+                    stack.push(resolved);
+                }
+            }
+        }
+        let expected: HashSet<&str> = reachable
+            .iter()
+            .filter(|p| p.as_str() != "app.js")
+            .map(String::as_str)
+            .collect();
+        let preloads = reachable_module_preloads();
+        let actual: HashSet<&str> = preloads.iter().map(String::as_str).collect();
+        assert_eq!(actual, expected);
+        assert_eq!(preloads.len(), expected.len());
+
+        for path in &preloads {
+            let needle = format!("/ui/{path}?v={}", assets.assets[path.as_str()].version);
+            assert_eq!(html.matches(&needle).count(), 1, "{path}");
+        }
+        assert_eq!(
+            html.matches("rel=\"modulepreload\"").count(),
+            preloads.len()
+        );
+
+        let first_hint = html.find("modulepreload").expect("must hint");
+        assert!(
+            first_hint < html.find("</head>").unwrap(),
+            "hints in <head>"
+        );
+        assert!(
+            first_hint < html.find("<script type=\"module\"").unwrap(),
+            "hints must precede the module script"
+        );
     }
 
     /// Transitive versioning: no served module keeps a relative import,

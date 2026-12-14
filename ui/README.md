@@ -37,7 +37,10 @@ uses the global build so it can compile in-DOM templates without a bundler.
   hashing each target's served bytes — to versioned URLs
   (`/ui/…?v=<hash>`) so browsers can cache assets immutably while deploys
   still take effect on the next page load. Do not build specifiers
-  dynamically (`import(variable)` is not rewritten).
+  dynamically (`import(variable)` is not rewritten). The shell also
+  gets `modulepreload` hints for the modules reachable from `app.js`,
+  derived from this import graph at serve time — no manual list to
+  maintain (the entry module itself is loaded by its `<script>` tag).
 - Prefer the existing CSS classes over new styles; the design language lives
   in `styles.css`.
 - The shared canvas owns an imperative drawing loop inside its component;
