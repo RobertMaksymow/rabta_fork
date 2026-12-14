@@ -19,8 +19,8 @@ const App = {
     const versionText = computed(() => (node.data?.version ? 'v' + node.data.version : 'v…'));
     const online = computed(() => node.data != null);
     const onlineText = computed(() => (online.value ? 'Node online' : 'Connecting…'));
-    const uptimeText = computed(() => (node.data?.uptime_s != null ? `uptime ${fmtUptime(node.data.uptime_s)}` : ''));
-    return { versionText, online, onlineText, uptimeText };
+    const uptimeValue = computed(() => (node.data?.uptime_s != null ? fmtUptime(node.data.uptime_s) : ''));
+    return { versionText, online, onlineText, uptimeValue };
   },
 };
 
