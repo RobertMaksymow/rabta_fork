@@ -1,4 +1,4 @@
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::store::events::live_clause;
@@ -170,7 +170,7 @@ pub fn get_adaptive_ranges(
         );
         let ts: Option<i64> = c
             .query_row(&ts_sql, params![now, offset], |r| r.get(0))
-            .ok();
+            .optional()?;
         if let Some(t) = ts
             && t > *boundaries.last().unwrap()
         {
@@ -215,7 +215,7 @@ pub fn split_range(
             live_clause(1)
         );
         c.query_row(&mid_sql, params![now, start, end, mid_offset], |r| r.get(0))
-            .ok()
+            .optional()?
     } else {
         None
     };
