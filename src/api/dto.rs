@@ -331,11 +331,14 @@ pub struct StatsPeerBattery {
 pub struct EventEnvelope {
     #[schema(pattern = "^[a-z0-9/_-]{1,32}$")]
     pub collection: String,
-    /// Unix seconds. Must not be in the server's future.
+    /// Unix seconds. Must not be more than 60 seconds in the server's
+    /// future (clock-skew tolerance; compiled-in, no config or POLICY
+    /// bypass).
     pub created_at: Timestamp,
-    /// Unix seconds. Must be in the future, more than 60 seconds after
-    /// `created_at`, and at most 400 days after `created_at` (compiled-in
-    /// protocol cap, no config or POLICY bypass).
+    /// Unix seconds. Must be more than 60 seconds after `created_at`
+    /// (the TTL floor) and at most 400 days after `created_at`
+    /// (compiled-in protocol cap, no config or POLICY bypass), and not
+    /// more than 60 seconds in the server's past (clock-skew tolerance).
     pub expires_at: Timestamp,
     pub owner: OwnerKey,
     #[schema(max_items = 10)]
