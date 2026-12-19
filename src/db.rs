@@ -157,6 +157,12 @@ pub const MAX_TTL_SECONDS: i64 = 400 * 86400;
 /// [`MAX_TTL_SECONDS`].
 pub const MAX_EXPIRY_SECONDS: i64 = 253_402_300_799;
 pub const MIN_TTL_SECONDS: i64 = 60; // expires_at must be > created_at + 60s
+/// Clock-skew tolerance at ingest: `created_at` may be up to this many
+/// seconds in the server's future, and `expires_at` up to this many
+/// seconds in the server's past. Compiled-in protocol constant — same in
+/// every build, with no config knob and no POLICY bypass. Mirrors the
+/// sync-auth timestamp tolerance (`TIMESTAMP_TOLERANCE_SECS`).
+pub const CLOCK_SKEW_SECS: i64 = 60;
 /// An unclaimed blob lives 6 hours from its first upload. Reads do not
 /// extend it; claiming it from an event replaces this with the event's
 /// `expires_at`.
