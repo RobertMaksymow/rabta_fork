@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -444,16 +443,11 @@ const MIGRATIONS: &[&str] = &[SCHEMA];
 const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 
 /// Bring the database to [`SCHEMA_VERSION`], one transaction per migration.
-///
-/// `user_version = 0` on a database that already has tables means it predates
-/// versioning. Such a database is adopted only when its shape matches
-/// migration 1 exactly; a mismatch is refused rather than silently stamped as
-/// migrated.
 fn migrate(c: &Connection) -> Result<(), String> {
     let raw_version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(|e| format!("cannot read user_version: {e}"))?;
-    let mut version =
+    let version =
         u32::try_from(raw_version).map_err(|_| format!("invalid user_version {raw_version}"))?;
     if version > SCHEMA_VERSION {
         return Err(format!(
@@ -462,8 +456,11 @@ fn migrate(c: &Connection) -> Result<(), String> {
         ));
     }
     if version == 0 && !is_empty_database(c).map_err(|e| format!("cannot inspect database: {e}"))? {
-        adopt_unversioned(c)?;
-        version = 1;
+        return Err(
+            "existing unversioned database is not supported; back it up and recreate it, \
+             exporting any data you need first"
+                .to_string(),
+        );
     }
     for (index, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
         apply_migration(c, index as u32 + 1, sql)?;
@@ -492,184 +489,6 @@ fn apply_migration(c: &Connection, version: u32, sql: &str) -> Result<(), String
         .map_err(|e| format!("cannot record migration {version}: {e}"))?;
     tx.commit()
         .map_err(|e| format!("cannot commit migration {version}: {e}"))
-}
-
-/// Adopt a database created before versioning, but only when its shape is
-/// exactly what migration 1 produces.
-fn adopt_unversioned(c: &Connection) -> Result<(), String> {
-    let expected = Connection::open_in_memory()
-        .and_then(|c| {
-            c.execute_batch(MIGRATIONS[0])?;
-            Ok(c)
-        })
-        .map_err(|e| format!("cannot build the expected schema: {e}"))?;
-    let expected = database_shape(&expected)
-        .map_err(|e| format!("cannot inspect the expected schema: {e}"))?;
-    let actual =
-        database_shape(c).map_err(|e| format!("cannot inspect the existing schema: {e}"))?;
-    if expected != actual {
-        return Err(format!(
-            "existing unversioned database does not match schema version 1 ({}); \
-             back it up and recreate it, exporting any data you need first",
-            describe_shape_mismatch(&expected, &actual)
-        ));
-    }
-    c.pragma_update(None, "user_version", 1)
-        .map_err(|e| format!("cannot adopt the existing database: {e}"))?;
-    tracing::info!("adopted existing unversioned database as schema version 1");
-    Ok(())
-}
-
-/// The comparable shape of a database: table columns and named indexes.
-#[derive(Debug, PartialEq, Eq)]
-struct DatabaseShape {
-    /// Table name -> sorted column descriptors. Column order is ignored
-    /// because older databases appended `sync_peers.last_seen_at` with
-    /// `ALTER TABLE`.
-    tables: BTreeMap<String, Vec<String>>,
-    /// Index name -> `table(columns) unique=…`.
-    indexes: BTreeMap<String, String>,
-}
-
-fn database_shape(c: &Connection) -> rusqlite::Result<DatabaseShape> {
-    let mut tables = BTreeMap::new();
-    let mut indexes = BTreeMap::new();
-
-    let table_names = {
-        let mut stmt = c.prepare(
-            "SELECT name FROM sqlite_master
-              WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
-              ORDER BY name",
-        )?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-
-    for table in table_names {
-        let mut columns = Vec::new();
-        {
-            let mut stmt = c.prepare(&format!("PRAGMA table_info({})", quote_ident(&table)))?;
-            let mut rows = stmt.query([])?;
-            while let Some(row) = rows.next()? {
-                let name: String = row.get(1)?;
-                let ty: String = row.get(2)?;
-                let not_null: i64 = row.get(3)?;
-                let default: Option<String> = row.get(4)?;
-                let pk: i64 = row.get(5)?;
-                let mut column = format!("{name} {ty}");
-                if not_null != 0 {
-                    column.push_str(" NOT NULL");
-                }
-                if let Some(default) = default {
-                    column.push_str(&format!(" DEFAULT {default}"));
-                }
-                if pk != 0 {
-                    column.push_str(&format!(" PK{pk}"));
-                }
-                columns.push(column);
-            }
-        }
-        columns.sort();
-        tables.insert(table.clone(), columns);
-
-        let mut stmt = c.prepare(&format!("PRAGMA index_list({})", quote_ident(&table)))?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let name: String = row.get(1)?;
-            let unique: i64 = row.get(2)?;
-            let origin: String = row.get(3)?;
-            if origin != "c" {
-                // Skip the autoindexes that PRIMARY KEY/UNIQUE constraints make.
-                continue;
-            }
-            let columns = {
-                let mut stmt = c.prepare(&format!("PRAGMA index_info({})", quote_ident(&name)))?;
-                let mut rows = stmt.query([])?;
-                let mut columns = Vec::new();
-                while let Some(row) = rows.next()? {
-                    let column: Option<String> = row.get(2)?;
-                    columns.push(column.unwrap_or_else(|| "<expression>".to_string()));
-                }
-                columns
-            };
-            indexes.insert(
-                name,
-                format!("{table}({}) unique={unique}", columns.join(",")),
-            );
-        }
-    }
-
-    Ok(DatabaseShape { tables, indexes })
-}
-
-fn quote_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
-
-fn describe_shape_mismatch(expected: &DatabaseShape, actual: &DatabaseShape) -> String {
-    let mut problems = Vec::new();
-    for (table, columns) in &expected.tables {
-        match actual.tables.get(table) {
-            None => problems.push(format!("missing table `{table}`")),
-            Some(found) if found != columns => {
-                let missing = columns
-                    .iter()
-                    .filter(|column| !found.contains(*column))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let extra = found
-                    .iter()
-                    .filter(|column| !columns.contains(*column))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let mut parts = Vec::new();
-                if !missing.is_empty() {
-                    parts.push(format!("missing {}", quote_list(&missing)));
-                }
-                if !extra.is_empty() {
-                    parts.push(format!("unexpected {}", quote_list(&extra)));
-                }
-                problems.push(format!("table `{table}`: {}", parts.join(", ")));
-            }
-            Some(_) => {}
-        }
-    }
-    for table in actual
-        .tables
-        .keys()
-        .filter(|table| !expected.tables.contains_key(table.as_str()))
-    {
-        problems.push(format!("unexpected table `{table}`"));
-    }
-    for (index, expected_desc) in &expected.indexes {
-        match actual.indexes.get(index) {
-            None => problems.push(format!("missing index `{index}`")),
-            Some(actual_desc) if actual_desc != expected_desc => problems.push(format!(
-                "index `{index}` is `{actual_desc}`, expected `{expected_desc}`"
-            )),
-            Some(_) => {}
-        }
-    }
-    for index in actual
-        .indexes
-        .keys()
-        .filter(|index| !expected.indexes.contains_key(index.as_str()))
-    {
-        problems.push(format!("unexpected index `{index}`"));
-    }
-    if problems.is_empty() {
-        "no structural difference found".to_string()
-    } else {
-        problems.join("; ")
-    }
-}
-
-fn quote_list(items: &[String]) -> String {
-    items
-        .iter()
-        .map(|item| format!("`{item}`"))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// O(1) budget totals from the counters table (never SUM(size) on hot paths).
@@ -762,52 +581,20 @@ mod tests {
     }
 
     #[test]
-    fn matching_unversioned_database_is_adopted() {
+    fn unversioned_database_is_rejected() {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(SCHEMA).unwrap();
-
-        migrate(&c).unwrap();
-
-        assert_eq!(user_version(&c), 1);
-    }
-
-    #[test]
-    fn unversioned_database_with_appended_peer_column_is_adopted() {
-        let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(SCHEMA).unwrap();
-        // Reproduce a database upgraded by the old ensure_peer_last_seen code:
-        // the column exists, but was appended after the original ones.
-        c.execute_batch(
-            "ALTER TABLE sync_peers DROP COLUMN last_seen_at;
-             ALTER TABLE sync_peers ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0;",
-        )
-        .unwrap();
-
-        migrate(&c).unwrap();
-
-        assert_eq!(user_version(&c), 1);
-    }
-
-    #[test]
-    fn mismatched_unversioned_database_is_refused() {
-        let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(SCHEMA).unwrap();
-        c.execute_batch("DROP INDEX ev_created_id").unwrap();
 
         let err = migrate(&c).unwrap_err();
 
         assert!(
-            err.contains("does not match schema version 1"),
+            err.contains("unversioned database is not supported"),
             "unexpected error: {err}"
-        );
-        assert!(
-            err.contains("ev_created_id"),
-            "error should name the difference: {err}"
         );
         assert_eq!(
             user_version(&c),
             0,
-            "a mismatched database must not be marked as migrated"
+            "a rejected unversioned database must not be stamped"
         );
     }
 
