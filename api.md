@@ -49,8 +49,8 @@ Every failure returns `{"error": "…", "code": "…"}` — including unknown ro
 | Field | Type | Rules |
 | --- | --- | --- |
 | `collection` | string | `^[a-z0-9/_-]{1,32}$` |
-| `created_at` | int | Unix seconds, not in the server's future. |
-| `expires_at` | int | Unix seconds, in the future and at most 400 days after `created_at`; TTL window in [Limits](#limits). |
+| `created_at` | int | Unix seconds, at most 60 seconds in the server's future (clock-skew tolerance). |
+| `expires_at` | int | Unix seconds, at most 60 seconds in the server's past (clock-skew tolerance), more than 60 seconds and at most 400 days after `created_at`; TTL window in [Limits](#limits). |
 | `owner` | string | `ed25519:` + 64 hex. |
 | `labels` | string[] | Each `^[A-Za-z0-9:_\.\-\+\/]{1,128}$`, at most the count in [Limits](#limits); order preserved. |
 | `blobs` | string[] | Unique 64-hex hashes, at most the count in [Limits](#limits); `[]` for none; order preserved. |
@@ -197,7 +197,8 @@ Writes cost battery. `STORAGE` bounds capacity and TTL bounds time; evicted data
 | Limit | Value |
 | --- | --- |
 | Event envelope | 100,000 bytes |
-| Event TTL | > 60 seconds and ≤ 400 days after `created_at`, in the future (compiled-in protocol cap: same in every build, no config, no `POLICY` bypass) |
+| Event TTL | > 60 seconds and ≤ 400 days after `created_at`; `created_at` ≤ 60s in the server's future and `expires_at` ≥ 60s in the server's past are tolerated (clock-skew tolerance; compiled-in protocol constants: same in every build, no config, no `POLICY` bypass) |
+| Clock skew | 60 seconds on both `created_at` (future) and `expires_at` (past), inclusive |
 | Labels per event | 10 |
 | Blob references per event | 8 |
 | Event list page | 1–100 (default 20) |
@@ -315,7 +316,7 @@ print(blob)  # {"hash": "...", "size": ..., "expires_at": ...}
 
 `POST /sync/v1` is internal node-to-node replication between Rabta nodes, authenticated with Ed25519 node signatures. It lives outside `/api/v1` and is absent from the public OpenAPI document; clients and agents should use events and blobs. It is not a general-purpose sync, backup, or tunnel API.
 
-Upgrade note: the 400-day TTL cap is a compiled-in protocol limit in every build — there is no config or `POLICY` bypass, and no backward compatibility. Events whose `expires_at - created_at` exceeds 400 days are rejected with `ttl_range`, including on sync ingest, whether published locally or received from a peer running uncapped software. Upgrade every node before relying on replica agreement; long-lived events stored by uncapped builds are not grandfathered on ingest.
+Upgrade note: the 400-day TTL cap and the 60-second clock-skew tolerance are compiled-in protocol limits in every build — there is no config or `POLICY` bypass, and no backward compatibility. Events whose `expires_at - created_at` exceeds 400 days are rejected with `ttl_range`, including on sync ingest, whether published locally or received from a peer running uncapped software; likewise an event dated more than 60 seconds in the future (or expiring more than 60 seconds in the past) is accepted by a tolerant node and rejected by a strict one. Upgrade every node before relying on replica agreement; long-lived events stored by uncapped builds are not grandfathered on ingest.
 
 ---
 
