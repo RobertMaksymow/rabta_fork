@@ -11,24 +11,18 @@ pub struct EventRow {
 }
 
 pub fn get_event(c: &Connection, id: &EventId) -> rusqlite::Result<Option<EventRow>> {
-    let mut stmt = c.prepare_cached(
-        "SELECT rowid, owner, collection, created_at, expires_at, data, size
-         FROM events WHERE id = ?1",
-    )?;
+    let mut stmt =
+        c.prepare_cached("SELECT expires_at, data, size FROM events WHERE id = ?1")?;
     let row = stmt
         .query_row(params![id], |r| {
             Ok((
-                r.get::<_, i64>(0)?,
+                r.get::<_, Timestamp>(0)?,
                 r.get::<_, Vec<u8>>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, Timestamp>(4)?,
-                r.get::<_, Vec<u8>>(5)?,
-                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(2)?,
             ))
         })
         .optional()?;
-    let Some((_rowid, _owner, _collection, _created_at, expires_at, data, size)) = row else {
+    let Some((expires_at, data, size)) = row else {
         return Ok(None);
     };
     Ok(Some(EventRow {
