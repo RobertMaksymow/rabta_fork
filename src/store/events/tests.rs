@@ -507,3 +507,58 @@ fn past_expiry_is_rejected() {
     };
     assert_eq!(err.code, "ttl_range");
 }
+
+#[test]
+fn future_created_at_within_skew_is_accepted() {
+    let now = 1_700_000_000;
+    // Inclusive bound: exactly CLOCK_SKEW_SECS ahead is accepted.
+    assert!(
+        parse_and_verify(&signed_envelope(now + 60, now + 60 + 3600), now).is_ok(),
+        "created_at exactly at the skew bound was rejected"
+    );
+}
+
+#[test]
+fn future_created_at_beyond_skew_is_rejected() {
+    let now = 1_700_000_000;
+    let err = match parse_and_verify(&signed_envelope(now + 61, now + 61 + 3600), now) {
+        Ok(_) => panic!("created_at beyond the skew bound was accepted"),
+        Err(e) => e,
+    };
+    assert_eq!(err.code, "ttl_range");
+}
+
+#[test]
+fn past_expiry_within_skew_is_accepted() {
+    let now = 1_700_000_000;
+    // Inclusive bound: expiry exactly CLOCK_SKEW_SECS in the past, with a
+    // TTL inside the window, is accepted at ingest (a client clock up to
+    // 60s behind the server sent it while it was still live for them).
+    assert!(
+        parse_and_verify(&signed_envelope(now - 3600, now - 60), now).is_ok(),
+        "expires_at exactly at the skew bound was rejected"
+    );
+}
+
+#[test]
+fn past_expiry_beyond_skew_is_rejected() {
+    let now = 1_700_000_000;
+    let err = match parse_and_verify(&signed_envelope(now - 3600, now - 61), now) {
+        Ok(_) => panic!("expires_at beyond the skew bound was accepted"),
+        Err(e) => e,
+    };
+    assert_eq!(err.code, "ttl_range");
+}
+
+#[test]
+fn skew_bounds_do_not_bypass_min_ttl() {
+    let now = 1_700_000_000;
+    // Both bounds abused at once: created 60s ahead, expires 60s behind.
+    // Each bound passes on its own, but the TTL is negative, so the TTL
+    // window still rejects it.
+    let err = match parse_and_verify(&signed_envelope(now + 60, now - 60), now) {
+        Ok(_) => panic!("negative-TTL envelope within both skew bounds was accepted"),
+        Err(e) => e,
+    };
+    assert_eq!(err.code, "ttl_range");
+}
