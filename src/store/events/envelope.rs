@@ -4,7 +4,8 @@ use sha2::{Digest, Sha256};
 
 use crate::canon::digest_value;
 use crate::db::{
-    MAX_BLOB_REFS, MAX_ENVELOPE, MAX_EXPIRY_SECONDS, MAX_TTL_SECONDS, MIN_TTL_SECONDS,
+    CLOCK_SKEW_SECS, MAX_BLOB_REFS, MAX_ENVELOPE, MAX_EXPIRY_SECONDS, MAX_TTL_SECONDS,
+    MIN_TTL_SECONDS,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::types::{BlobHash, EventId, OwnerKey, Timestamp};
@@ -160,16 +161,25 @@ pub fn parse_and_verify(body: &[u8], now: i64) -> ApiResult<ParsedEvent> {
     }
 
     // ---- TTL window ----------------------------------------------------
-    if created_at.get() > now {
+    // Clock-skew tolerance (CLOCK_SKEW_SECS, inclusive on both bounds):
+    // a client clock up to 60s ahead may date `created_at` in the server's
+    // future, and a client clock up to 60s behind may send an `expires_at`
+    // already in the server's past. The TTL window below still applies
+    // unchanged, so an envelope abusing both bounds at once (negative
+    // TTL) is rejected there.
+    if created_at.get() > now.saturating_add(CLOCK_SKEW_SECS) {
         return Err(ApiError::ttl_range(format!(
-            "created_at is in the future ({} > {now})",
-            created_at.get()
+            "created_at is more than {CLOCK_SKEW_SECS}s in the future ({} > {})",
+            created_at.get(),
+            now.saturating_add(CLOCK_SKEW_SECS)
         )));
     }
-    if expires_at.get() <= now {
-        return Err(ApiError::ttl_range(
-            "expires_at is not in the future (dead on arrival)",
-        ));
+    if expires_at.get() < now.saturating_sub(CLOCK_SKEW_SECS) {
+        return Err(ApiError::ttl_range(format!(
+            "expires_at is more than {CLOCK_SKEW_SECS}s in the past ({} < {})",
+            expires_at.get(),
+            now.saturating_sub(CLOCK_SKEW_SECS)
+        )));
     }
     if expires_at.get() > MAX_EXPIRY_SECONDS {
         return Err(ApiError::ttl_range(
