@@ -335,7 +335,7 @@ export default {
 
       const publishStroke = async (points) => {
         if (!canSign || !historyDone.value || !points.length) return;
-        const createdAt = now() - 1;
+        const createdAt = now();
         try {
           revision++;
           writeText(REVISION_KEY, String(revision));
