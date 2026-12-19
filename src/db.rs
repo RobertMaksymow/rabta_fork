@@ -186,6 +186,8 @@ impl Db {
             .unwrap_or_else(|e| panic!("database migration failed for {}: {e}", path.display()));
         crate::store::blobs::reconcile_blob_expiry(&c).ok();
         reconcile_counters(&c);
+        let committed = crate::store::events::committed_event_version(&c).unwrap_or(0);
+        crate::store::events::seed_event_version(committed);
 
         // One writer + a reader pool. WAL lets readers run against a stable
         // snapshot while the writer commits; they never share its lock.

@@ -40,6 +40,13 @@ pub fn current_event_version() -> u64 {
     EVENT_STATE_VERSION.load(Ordering::SeqCst)
 }
 
+/// Seed the in-memory version from the durable counter at boot so ETag
+/// versions remain monotonic across restarts.
+#[inline]
+pub fn seed_event_version(v: u64) {
+    EVENT_STATE_VERSION.fetch_max(v.max(1), Ordering::SeqCst);
+}
+
 /// Durable twin of [`EVENT_STATE_VERSION`]: stored in the database, so a
 /// reader only observes it after the transaction that changed events has
 /// committed. Cache keys that must not race an in-flight write use this.
