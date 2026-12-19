@@ -164,8 +164,8 @@ async fn sync_inner(
                     }
                     charged_events += 1;
 
-                    let claims =
-                        crate::store::events::new_claim_bytes(&tx, &parsed.blobs).unwrap_or(0);
+                    let claims = crate::store::events::new_claim_bytes(&tx, &parsed.blobs)
+                        .map_err(|e| ApiError::internal(format!("claim lookup: {e}")))?;
                     if let Err(e) = crate::store::reaper::event_pressure_check(
                         &tx,
                         &cfg,

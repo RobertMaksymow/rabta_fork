@@ -247,8 +247,7 @@ pub async fn run_peer_worker(
                                 }
 
                                 let claims =
-                                    crate::store::events::new_claim_bytes(&tx, &parsed.blobs)
-                                        .unwrap_or(0);
+                                    crate::store::events::new_claim_bytes(&tx, &parsed.blobs)?;
                                 if crate::store::reaper::event_pressure_check(
                                     &tx,
                                     &state_clone.cfg,

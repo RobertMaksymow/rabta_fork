@@ -19,7 +19,7 @@ pub fn new_claim_bytes(c: &rusqlite::Connection, blobs: &[BlobHash]) -> rusqlite
             .query_row("SELECT size FROM blobs WHERE hash = ?1", [hash], |r| {
                 r.get(0)
             })
-            .ok();
+            .optional()?;
         total = total.saturating_add(size.unwrap_or(0));
     }
     Ok(total)
@@ -106,7 +106,7 @@ pub fn insert_event(c: &rusqlite::Connection, ev: &ParsedEvent) -> rusqlite::Res
                 .query_row("SELECT size FROM blobs WHERE hash = ?1", [hash], |r| {
                     r.get(0)
                 })
-                .ok();
+                .optional()?;
             if let Some(size) = size {
                 crate::db::bump_counters(c, 0, 0, size)?;
             }
@@ -163,7 +163,7 @@ pub fn delete_events(c: &rusqlite::Connection, ids: &[EventId]) -> rusqlite::Res
             if !crate::store::blobs::blob_is_claimed(c, h)? {
                 let size: Option<i64> = c
                     .query_row("SELECT size FROM blobs WHERE hash = ?1", [h], |r| r.get(0))
-                    .ok();
+                    .optional()?;
                 if let Some(size) = size {
                     crate::db::bump_counters(c, 0, 0, -size)?;
                 }
