@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use rusqlite::OptionalExtension;
+
 use super::passes::refresh_blob_expiry;
 use super::paths::blob_path;
 use super::trim::{UnclaimedEviction, trim_unclaimed};
@@ -294,9 +296,12 @@ pub fn delete_blob_with(
     data_dir: &Path,
     unlinks: &mut UnlinkQueue,
 ) -> rusqlite::Result<i64> {
-    let size: i64 = c.query_row("SELECT size FROM blobs WHERE hash = ?1", [hash], |r| {
-        r.get(0)
-    })?;
+    let Some(size): Option<i64> = c
+        .query_row("SELECT size FROM blobs WHERE hash = ?1", [hash], |r| r.get(0))
+        .optional()?
+    else {
+        return Ok(0);
+    };
     let claimed = blob_is_claimed(c, hash)?;
     let n = c.execute("DELETE FROM blobs WHERE hash = ?1", [hash])?;
     if n == 0 {
