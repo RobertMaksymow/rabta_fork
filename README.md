@@ -23,6 +23,25 @@ Private backend ────────┘
 
 ![Rabta architecture: clients and a private backend connect to one Rabta node over HTTPS and JSON; the node holds signed events and encrypted blobs and syncs peer-to-peer with other nodes](docs/assets/architecture.svg)
 
+## Why Rabta
+
+One node replaces a stack of infrastructure:
+
+| Strength | What it means |
+| --- | --- |
+| **One binary, one node** | Relay, blob host, signaling store, and sync backend in a single Rust service. |
+| **No accounts** | Ed25519 identity; the battery is the rate limit. |
+| **Signed, immutable events** | SHA-256 ids, canonical JSON, idempotent publish. |
+| **Encrypted blobs** | The node never sees plaintext or keys; blobs deduplicate by hash. |
+| **Peer sync** | Nodes replicate to each other with signed requests. |
+| **Bounded storage** | 400-day TTL cap, expiry-first reaping, pressure eviction. |
+| **Agent-ready** | OpenAPI at `/api/v1/openapi.json`, a live dashboard, and Prometheus metrics. |
+
+```text
+Before: relay + blob host + signaling server + sync backend + rate limiter
+After:  rabta
+```
+
 ## Core concept
 
 Rabta is built from two primitives, and everything else is policy around them.
@@ -84,6 +103,33 @@ Publish your first event with the signing example in the [API reference](api.md#
 - **Peer sync** — nodes replicate to each other with signed requests.
 - **Battery** — writes cost a regenerating budget, a built-in rate limit instead of an account system.
 - **Dashboard and OpenAPI** — a live status page plus `/api/v1/openapi.json` for agents and generators.
+
+## What it can back
+
+Rabta speaks HTTP + JSON and stores opaque events and blobs, so any protocol whose messages fit that shape can use it as its backend. Protocol logic stays in the client; Rabta adds no app-specific behavior.
+
+**Direct fit**
+
+- **Nostr relay** (NIP-01) — notes and reactions as signed events.
+- **Blossom** (BUD-01/02) — encrypted media as content-addressed blobs.
+- **WebSub** — feed update distribution.
+- **WebRTC signaling** — offer/answer and ICE candidates as events (STUN/TURN are still separate).
+- **Webmention / Microsub** — mentions and reader timelines.
+
+**Buildable on top**
+
+- **BitTorrent tracker** — peer announcements as events.
+- **MQTT-style IoT buffers** — topic trees as collections and labels, polled by devices.
+- **IPFS-style pinning** — fetch blobs by hash.
+- **NNTP-style groups** — collections plus TTL as article expiry.
+- **CalDAV / CardDAV** — calendars and contacts synced as events.
+- **RSS / Atom** — feeds generated from collections and time ranges.
+- **DIDComm v2** — signed JSON agent messages with blob attachments.
+- **OpenPGP keyserver** — key distribution as events.
+- **XMPP MAM / IRC logs** — chat history and channel backlog.
+- **Git object exchange** — content-addressed objects as blobs, refs as events.
+
+Not a fit: STUN/TURN, DHT routing, push notifications, or federation semantics beyond storing signed messages.
 
 ## Use cases
 
