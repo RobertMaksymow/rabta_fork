@@ -39,7 +39,7 @@ pub fn event_pressure_check(
         let target = cfg
             .target_bytes()
             .min(cfg.watermark_bytes().saturating_sub(incoming)) as i64;
-        let out = event_evict_to(c, cfg, target).map_err(eviction_error)?;
+        let out = event_evict_to(c, target).map_err(eviction_error)?;
         record(&out);
         if out.events_evicted == 0 {
             // Deleting an event also unclaims any blobs only it referenced,
@@ -90,7 +90,7 @@ pub fn blob_pressure_check(
         let target = cfg
             .target_bytes()
             .min(cfg.watermark_bytes().saturating_sub(incoming)) as i64;
-        let ev = event_evict_to(c, cfg, target).map_err(eviction_error)?;
+        let ev = event_evict_to(c, target).map_err(eviction_error)?;
         record(&ev);
         if crate::db::used_bytes(c).max(0) as u64 + incoming <= cfg.watermark_bytes() {
             sync_cache(c);

@@ -187,10 +187,8 @@ pub fn parse_and_verify(body: &[u8], now: i64) -> ApiResult<ParsedEvent> {
         ));
     }
     // Protocol cap: the original TTL must not exceed MAX_TTL_SECONDS
-    // (400 days), in every build, with no config or POLICY bypass. This
-    // gate is the single ingest chokepoint (publish and both sync paths),
-    // so a POLICY rule can never admit a longer-lived event — POLICY only
-    // exempts already-stored events from pressure eviction. A backdated
+    // (400 days), in every build, with no config knob. This gate is the
+    // single ingest chokepoint (publish and both sync paths). A backdated
     // `created_at` therefore also fails when it pushes the TTL over the
     // cap, even if `expires_at` is near; `checked_sub` overflow is out of
     // range, never valid.

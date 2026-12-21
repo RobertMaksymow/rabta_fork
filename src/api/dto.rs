@@ -147,7 +147,7 @@ pub struct StatsLimits {
     #[schema(minimum = 0)]
     pub min_ttl_s: i64,
     /// Maximum event TTL in seconds (400 days): a compiled-in protocol
-    /// constant, identical in every build, with no config or POLICY bypass.
+    /// constant, identical in every build, with no config bypass.
     #[schema(minimum = 0)]
     pub max_ttl_s: i64,
     pub battery: StatsBatteryLimits,
@@ -207,13 +207,6 @@ pub struct StatsStorage {
     pub clamped_to_free: bool,
     #[schema(minimum = 0)]
     pub free_bytes: u64,
-    /// Number of configured POLICY rules.
-    #[schema(minimum = 0)]
-    pub policy_rules: usize,
-    #[schema(minimum = 0)]
-    pub policy_event_bytes: i64,
-    #[schema(minimum = 0)]
-    pub policy_blob_bytes: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -332,12 +325,11 @@ pub struct EventEnvelope {
     #[schema(pattern = "^[a-z0-9/_-]{1,32}$")]
     pub collection: String,
     /// Unix seconds. Must not be more than 60 seconds in the server's
-    /// future (clock-skew tolerance; compiled-in, no config or POLICY
-    /// bypass).
+    /// future (clock-skew tolerance; compiled-in, no config bypass).
     pub created_at: Timestamp,
     /// Unix seconds. Must be more than 60 seconds after `created_at`
     /// (the TTL floor) and at most 400 days after `created_at`
-    /// (compiled-in protocol cap, no config or POLICY bypass), and not
+    /// (compiled-in protocol cap, no config bypass), and not
     /// more than 60 seconds in the server's past (clock-skew tolerance).
     pub expires_at: Timestamp,
     pub owner: OwnerKey,

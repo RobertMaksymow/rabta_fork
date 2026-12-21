@@ -160,7 +160,6 @@ Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, 
 | `configured_bytes` | Budget before the free-disk clamp. |
 | `clamped_to_free` | Whether the boot clamp changed it. |
 | `free_bytes` | Free space on the data volume. |
-| `policy_event_bytes` / `policy_blob_bytes` | Bytes protected by `POLICY`. |
 
 Charged bytes are derived, not sent: `events.bytes + blobs.claimed_bytes` (unclaimed blob bytes are `blobs.bytes − blobs.claimed_bytes`). `eviction.candidates.largest_event` is the next pressure victim; its reclaimable bytes are `envelope_bytes + blob_bytes` (shared blobs excluded), and it ranks by that times `remaining_hours`, the time until expiry at snapshot time. `limits` reports `min_ttl_s` and `max_ttl_s` (see [Limits](#limits)).
 
@@ -171,7 +170,6 @@ Charged bytes are derived, not sent: `events.bytes + blobs.claimed_bytes` (uncla
 - An unclaimed blob expires 6 hours after upload. A claimed blob expires with the latest live event that references it. Reads and re-uploads never extend a deadline.
 - Unclaimed blobs are capped (see [Limits](#limits)); the coldest (least recently read) go first.
 - Under pressure, events go first, highest `reclaimable_bytes * remaining_hours` first, where `reclaimable_bytes` is the envelope plus blobs only that event claims and `remaining_hours` is the time left until `expires_at`. Ranking looks forward from now, not back at the original TTL, so near-expiry events are protected and fresh long-lived events go first. Then claimed blobs.
-- `POLICY`-matching events and their blobs are exempt from pressure eviction but still expire at `expires_at`.
 
 ## Battery
 
@@ -197,7 +195,7 @@ Writes cost battery. `STORAGE` bounds capacity and TTL bounds time; evicted data
 | Limit | Value |
 | --- | --- |
 | Event envelope | 100,000 bytes |
-| Event TTL | > 60 seconds and ≤ 400 days after `created_at`; `created_at` ≤ 60s in the server's future and `expires_at` ≥ 60s in the server's past are tolerated (clock-skew tolerance; compiled-in protocol constants: same in every build, no config, no `POLICY` bypass) |
+| Event TTL | > 60 seconds and ≤ 400 days after `created_at`; `created_at` ≤ 60s in the server's future and `expires_at` ≥ 60s in the server's past are tolerated (clock-skew tolerance; compiled-in protocol constants: same in every build, no config bypass) |
 | Clock skew | 60 seconds on both `created_at` (future) and `expires_at` (past), inclusive |
 | Labels per event | 10 |
 | Blob references per event | 8 |
@@ -210,7 +208,6 @@ Writes cost battery. `STORAGE` bounds capacity and TTL bounds time; evicted data
 | Publish body read | 15 seconds overall |
 | Sync body read | 60 seconds |
 | Reaper interval | 300 seconds |
-| Policy rules | 16 |
 
 ## Configuration
 
@@ -221,25 +218,10 @@ Set variables in the environment or in `/data/config.env` as `KEY=VALUE` lines; 
 | `PORT` | `3232` | HTTP port. |
 | `DATA` | `/data` | Database and blob directory. |
 | `STORAGE` | `20GB` | Byte budget for events plus claimed blobs. |
-| `POLICY` | empty | JSON rules exempt from pressure eviction (grammar below). |
 | `SYNC` | empty | Comma-separated base URLs of up to 4 peer nodes. |
 | `REGEN` | random `1000`–`4000` | Battery units regenerated per second. |
 | `BITCOIN` | empty | Optional donation address, display-only. |
 | `RUST_LOG` | `info` | Log filter. |
-
-`POLICY` shape (rule count in [Limits](#limits); 32 values per field, 256 bytes per pattern):
-
-```json
-{"rules": [
-  {"owner": ["ed25519:..."], "collection": ["notes"], "labels": ["keep"]},
-  {"collection": ["journal/*"], "not_collection": ["journal/tmp/*"]},
-  {"not_owner": ["ed25519:..."]}
-]}
-```
-
-Fields are optional: `owner`, `collection`, `labels` include, and `not_owner`, `not_collection`, `not_labels` exclude. An omitted or empty field is a no-op; in a positive field `*` matches anything, while in a negated field `*` is refused (it would exclude every record). Within a rule, fields are AND'ed (a negated field excludes anything matching any of its values) and values OR'ed; rules are OR'ed. `*` matches any characters; matching is case-sensitive.
-
-Numeric bounds are also optional and AND with everything else: `min_size` / `max_size` compare envelope bytes, `older_than_days` / `newer_than_days` compare age from `created_at` (evaluated when the query runs), and `min_ttl_days` / `max_ttl_days` compare the original TTL (`expires_at - created_at`). Values are positive integers, bounded by the protocol limits (100,000 bytes; 400 days), and an inverted pair (`min > max`, or `newer_than_days > older_than_days`) refuses boot. `POLICY` only exempts already-stored events from pressure eviction; it never bypasses the 400-day TTL cap at ingest.
 
 ## Sign and publish
 
@@ -316,7 +298,7 @@ print(blob)  # {"hash": "...", "size": ..., "expires_at": ...}
 
 `POST /sync/v1` is internal node-to-node replication between Rabta nodes, authenticated with Ed25519 node signatures. It lives outside `/api/v1` and is absent from the public OpenAPI document; clients and agents should use events and blobs. It is not a general-purpose sync, backup, or tunnel API.
 
-Upgrade note: the 400-day TTL cap and the 60-second clock-skew tolerance are compiled-in protocol limits in every build — there is no config or `POLICY` bypass, and no backward compatibility. Events whose `expires_at - created_at` exceeds 400 days are rejected with `ttl_range`, including on sync ingest, whether published locally or received from a peer running uncapped software; likewise an event dated more than 60 seconds in the future (or expiring more than 60 seconds in the past) is accepted by a tolerant node and rejected by a strict one. Upgrade every node before relying on replica agreement; long-lived events stored by uncapped builds are not grandfathered on ingest.
+Upgrade note: the 400-day TTL cap and the 60-second clock-skew tolerance are compiled-in protocol limits in every build — there is no config bypass, and no backward compatibility. Events whose `expires_at - created_at` exceeds 400 days are rejected with `ttl_range`, including on sync ingest, whether published locally or received from a peer running uncapped software; likewise an event dated more than 60 seconds in the future (or expiring more than 60 seconds in the past) is accepted by a tolerant node and rejected by a strict one. Upgrade every node before relying on replica agreement; long-lived events stored by uncapped builds are not grandfathered on ingest.
 
 ---
 

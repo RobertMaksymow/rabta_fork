@@ -5,7 +5,6 @@ use rusqlite::Connection;
 use crate::config::Config;
 use crate::db::Db;
 use crate::store::blobs::UnlinkQueue;
-use crate::store::policy::PolicyRules;
 use crate::types::{EventId, Timestamp};
 
 use super::super::eviction::event_evict_to;
@@ -147,7 +146,7 @@ fn eviction_recomputes_after_a_blob_becomes_sole_claimed() {
     // Used = 300. The precomputed order (A, C, D, B) would evict A, C, D.
     // Recomputing evicts A, then B (now 110-byte footprint), stopping at
     // 110 <= 150.
-    let out = event_evict_to(&c, &test_cfg(&dir), 150).unwrap();
+    let out = event_evict_to(&c, 150).unwrap();
     assert_eq!(out.events_evicted, 2, "stale ranking evicted extra events");
     assert_eq!(crate::db::used_bytes(&c), 110);
 
@@ -160,7 +159,6 @@ fn eviction_recomputes_after_a_blob_becomes_sole_claimed() {
 async fn event_victims_rank_by_envelope_plus_sole_claimed_blobs() {
     let dir = temp_dir("reaper-footprint");
     let db = Db::open(&dir);
-    let cfg = test_cfg(&dir);
 
     db.write(|c| -> rusqlite::Result<()> {
         // Event 1: 10-byte envelope + a 100-byte blob only it claims = 110.
@@ -175,11 +173,7 @@ async fn event_victims_rank_by_envelope_plus_sole_claimed_blobs() {
     .await
     .unwrap();
 
-    let cfg_victims = cfg.clone();
-    let victims = db
-        .read(move |c| event_victims(c, &cfg_victims))
-        .await
-        .unwrap();
+    let victims = db.read(event_victims).await.unwrap();
     assert_eq!(
         victims.iter().map(|v| v.id).collect::<Vec<_>>(),
         vec![
@@ -201,7 +195,6 @@ async fn event_victims_rank_by_envelope_plus_sole_claimed_blobs() {
 async fn shared_blobs_are_not_counted_in_any_event_footprint() {
     let dir = temp_dir("reaper-shared-blob");
     let db = Db::open(&dir);
-    let cfg = test_cfg(&dir);
 
     db.write(|c| -> rusqlite::Result<()> {
         insert_event(c, 1, [0u8; 32], 40, 9_999_999_999);
@@ -219,11 +212,7 @@ async fn shared_blobs_are_not_counted_in_any_event_footprint() {
     .await
     .unwrap();
 
-    let cfg_victims = cfg.clone();
-    let victims = db
-        .read(move |c| event_victims(c, &cfg_victims))
-        .await
-        .unwrap();
+    let victims = db.read(event_victims).await.unwrap();
     assert_eq!(
         victims.iter().map(|v| v.blob_bytes).collect::<Vec<_>>(),
         vec![0, 0, 0],
@@ -251,7 +240,6 @@ async fn shared_blobs_are_not_counted_in_any_event_footprint() {
 async fn event_victims_rank_by_remaining_weight() {
     let dir = temp_dir("reaper-remaining-weight");
     let db = Db::open(&dir);
-    let cfg = test_cfg(&dir);
     let now = crate::store::reaper::now();
 
     db.write(move |c| -> rusqlite::Result<()> {
@@ -268,11 +256,7 @@ async fn event_victims_rank_by_remaining_weight() {
     .await
     .unwrap();
 
-    let cfg_victims = cfg.clone();
-    let victims = db
-        .read(move |c| event_victims(c, &cfg_victims))
-        .await
-        .unwrap();
+    let victims = db.read(event_victims).await.unwrap();
     assert_eq!(
         victims.iter().map(|v| v.id).collect::<Vec<_>>(),
         vec![
@@ -297,9 +281,6 @@ async fn event_victims_rank_by_remaining_weight() {
 async fn eviction_summary_reports_candidates_and_reclaimable_bytes() {
     let dir = temp_dir("reaper-summary");
     let db = Db::open(&dir);
-    let mut cfg = test_cfg(&dir);
-    let pinned = [0x55u8; 32];
-    cfg.policy = PolicyRules::test_owner(pinned);
 
     db.write(move |c| -> rusqlite::Result<()> {
         // Evictable: 10-byte envelope + a 100-byte sole blob = 110.
@@ -307,19 +288,12 @@ async fn eviction_summary_reports_candidates_and_reclaimable_bytes() {
         insert_blob_ref(c, 1, 1, 100);
         // Evictable: 20-byte envelope, no blobs.
         insert_event(c, 2, [0u8; 32], 20, 9_999_999_999);
-        // Pinned: excluded from the summary.
-        insert_event(c, 3, pinned, 30, 9_999_999_999);
-        insert_blob_ref(c, 2, 3, 200);
-        crate::db::bump_counters(c, 60, 0, 0)
+        crate::db::bump_counters(c, 30, 0, 0)
     })
     .await
     .unwrap();
 
-    let cfg_summary = cfg.clone();
-    let summary = db
-        .read(move |c| eviction_summary(c, &cfg_summary))
-        .await
-        .unwrap();
+    let summary = db.read(eviction_summary).await.unwrap();
     assert_eq!(summary.candidates, 2);
     assert_eq!(summary.envelope_bytes, 30);
     assert_eq!(summary.blob_bytes, 100);
@@ -374,7 +348,7 @@ async fn eviction_removes_biggest_footprint_first_and_stops_at_target() {
 
     let cfg_evict = cfg.clone();
     let out = db
-        .write(move |c| event_evict_to(c, &cfg_evict, cfg_evict.target_bytes() as i64))
+        .write(move |c| event_evict_to(c, cfg_evict.target_bytes() as i64))
         .await
         .unwrap();
 
@@ -422,7 +396,7 @@ async fn pressure_eviction_removes_events() {
 
     let cfg_evict = cfg.clone();
     let out = db
-        .write(move |c| event_evict_to(c, &cfg_evict, cfg_evict.target_bytes() as i64))
+        .write(move |c| event_evict_to(c, cfg_evict.target_bytes() as i64))
         .await
         .unwrap();
     assert!(out.events_evicted > 0, "something was evicted");

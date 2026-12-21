@@ -1,4 +1,3 @@
-use crate::store::policy::PolicyRules;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -45,9 +44,6 @@ pub struct Config {
     /// Blob-count ceiling for the unclaimed plane: at most this many
     /// unclaimed blobs may exist at once, regardless of their bytes.
     pub max_unclaimed_blobs: u64,
-    /// Records matching these rules — and the blobs their live events
-    /// claim — are exempt from pressure eviction. TTL expiry still applies.
-    pub policy: PolicyRules,
     /// Other Rabta nodes this node may sync with, from `SYNC`.
     pub sync_nodes: Vec<String>,
     /// Optional donation address from `BITCOIN`, shown at
@@ -138,7 +134,6 @@ impl Config {
         let store = effective_storage;
         let max_single_blob = max_single_blob_for(effective_storage);
 
-        let policy = PolicyRules::resolve(var_or_err("POLICY", &env_file_settings), "POLICY");
         let sync_nodes = resolve_sync_nodes(var_or_err("SYNC", &env_file_settings));
 
         let battery_regen_per_sec = match var_or_err("REGEN", &env_file_settings) {
@@ -165,7 +160,6 @@ impl Config {
             max_single_blob,
             unclaimed_limit_bytes,
             max_unclaimed_blobs: MAX_UNCLAIMED_BLOBS,
-            policy,
             sync_nodes,
             bitcoin,
             battery_regen_per_sec,
@@ -192,7 +186,7 @@ fn read_env_file(path: PathBuf) -> HashMap<String, String> {
     // DATA and RUST_LOG come from the process environment only: the file's
     // location already depends on DATA, and the log filter is installed
     // before this file is read.
-    const KNOWN_SETTINGS: [&str; 6] = ["PORT", "STORAGE", "POLICY", "SYNC", "REGEN", "BITCOIN"];
+    const KNOWN_SETTINGS: [&str; 5] = ["PORT", "STORAGE", "SYNC", "REGEN", "BITCOIN"];
     let mut map = HashMap::new();
     let Ok(body) = std::fs::read_to_string(&path) else {
         return map;
@@ -217,8 +211,8 @@ fn read_env_file(path: PathBuf) -> HashMap<String, String> {
             );
         }
         // Strip inline comments (" #..."). No consumed setting's value can
-        // legitimately contain " #": sizes, ports, URLs, JSON policy
-        // rules, and addresses are all #-free.
+        // legitimately contain " #": sizes, ports, URLs, and addresses are
+        // all #-free.
         let v = v.split(" #").next().unwrap_or(v).trim();
         map.insert(k.to_string(), v.to_string());
     }
@@ -400,7 +394,6 @@ impl Config {
             max_single_blob: bp(store, MAX_SINGLE_BLOB_BP).max(1),
             unclaimed_limit_bytes: u64::MAX,
             max_unclaimed_blobs: u64::MAX,
-            policy: PolicyRules::default(),
             sync_nodes: Vec::new(),
             bitcoin: None,
             battery_regen_per_sec: 30.0,
@@ -534,35 +527,6 @@ mod tests {
     fn proportional_clamp_preserves_the_ratio() {
         assert_eq!(pct(1000, 90), 900);
         assert_eq!(pct(0, 90), 0);
-    }
-
-    fn key_hex(seed: u8) -> String {
-        let sk = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
-        hex::encode(sk.verifying_key().to_bytes())
-    }
-
-    #[test]
-    fn blank_policy_pins_nothing() {
-        assert!(PolicyRules::resolve(None, "POLICY").is_empty());
-        assert!(PolicyRules::resolve(Some(String::new()), "POLICY").is_empty());
-        assert!(PolicyRules::resolve(Some("   ".into()), "POLICY").is_empty());
-        assert!(PolicyRules::parse("").is_err());
-    }
-
-    #[test]
-    fn policy_accepts_owner_collection_and_label_rules() {
-        let body = format!(
-            r#"{{"rules":[{{"owner":["ed25519:{}"],"collection":["notes*"],"labels":["keep"]}}]}}"#,
-            key_hex(1)
-        );
-        let rules = PolicyRules::resolve(Some(body), "POLICY");
-        assert_eq!(rules.rule_count(), 1);
-    }
-
-    #[test]
-    #[should_panic(expected = "POLICY")]
-    fn malformed_policy_refuses_boot() {
-        PolicyRules::resolve(Some("not json".into()), "POLICY");
     }
 
     #[test]

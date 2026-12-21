@@ -33,7 +33,7 @@ pub use stats::{COUNTERS, last_sweep_at, record_unclaimed_eviction};
 pub use stats::{Counters, EvictionStats};
 #[allow(unused_imports)]
 pub use summary::{EvictionSummary, LargestEventCandidate};
-pub use summary::{eviction_summary, policy_bytes};
+pub use summary::eviction_summary;
 pub use sweep::sweep_once;
 
 /// Periodic maintenance cadence. The startup pass runs immediately; after

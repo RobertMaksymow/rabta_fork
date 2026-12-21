@@ -53,9 +53,6 @@ pub fn blob_pass_with(
 /// live event are charged, so only they are candidates here. Unclaimed blobs
 /// expire through the 6-hour sweep instead.
 ///
-/// A blob claimed by any live event matching a `POLICY` rule is never a
-/// victim, even if an unprotected event also references it.
-///
 /// Candidates are tiered so cold data leaves first, and inside a tier the
 /// **largest blob goes first** (fewest deletions per byte freed). Tiers:
 ///
@@ -74,7 +71,6 @@ pub fn blob_pressure_pass_with(
     target_bytes: i64,
     data_dir: &Path,
     unlinks: &mut UnlinkQueue,
-    policy: &crate::store::policy::PolicyRules,
 ) -> rusqlite::Result<BlobPassReport> {
     let mut report = BlobPassReport::default();
     let mut live = crate::db::used_bytes(c);
@@ -82,33 +78,14 @@ pub fn blob_pressure_pass_with(
         return Ok(report);
     }
 
-    let mut rule_params: Vec<rusqlite::types::Value> = Vec::new();
-    // Numbered holes from `?5` on: a bare `?` would collide with `?1`, which
-    // first appears later in the ORDER BY.
-    let pinned = match policy.rule_clause("pe", true, 5, now) {
-        None => String::new(),
-        Some((frag, params)) => {
-            rule_params = params;
-            format!(
-                " AND NOT EXISTS (
-                     SELECT 1 FROM blob_refs pr
-                       JOIN events pe ON pe.id = pr.event_id
-                      WHERE pr.hash = blobs.hash
-                        AND ({frag})
-                   )"
-            )
-        }
-    };
-
     let mut victims: Vec<(BlobHash, i64)> = Vec::new();
     {
-        let sql = format!(
-            "SELECT hash, size FROM blobs
+        let sql = "SELECT hash, size FROM blobs
              WHERE EXISTS (
                  SELECT 1 FROM blob_refs r
                    JOIN events e ON e.id = r.event_id
                   WHERE r.hash = blobs.hash
-               ){pinned}
+               )
              ORDER BY
                CASE
                  WHEN expires_at <= ?1 THEN 0
@@ -120,17 +97,12 @@ pub fn blob_pressure_pass_with(
                END ASC,
                size DESC,
                MAX(stored_at, last_access_at) ASC,
-               hash ASC"
-        );
+               hash ASC";
         let grace = crate::db::BLOB_GRACE_SECONDS;
         let cold = crate::db::BLOB_COLD_AFTER_SECONDS;
         let active = crate::db::BLOB_ACTIVE_WINDOW_SECONDS;
-        let mut binds: Vec<&dyn rusqlite::ToSql> = vec![&now, &grace, &cold, &active];
-        for value in &rule_params {
-            binds.push(value);
-        }
-        let mut stmt = c.prepare(&sql)?;
-        let mut rows = stmt.query(binds.as_slice())?;
+        let mut stmt = c.prepare(sql)?;
+        let mut rows = stmt.query(rusqlite::params![now, grace, cold, active])?;
         while let Some(r) = rows.next()? {
             let hash: Vec<u8> = r.get(0)?;
             let size: i64 = r.get(1)?;
@@ -260,7 +232,7 @@ mod tests {
             .unwrap();
             let mut unlinks = UnlinkQueue::new();
             // 45 charged bytes, target 35: exactly one blob must go.
-            blob_pressure_pass_with(c, now, 35, &dir2, &mut unlinks, &Default::default()).unwrap();
+            blob_pressure_pass_with(c, now, 35, &dir2, &mut unlinks).unwrap();
             unlinks.flush();
         })
         .await;
@@ -324,7 +296,7 @@ mod tests {
             let mut unlinks = UnlinkQueue::new();
             // Charged usage is 32 (event 2 + claimed blob 30). Target 0 forces
             // a victim; only the claimed blob is a candidate.
-            blob_pressure_pass_with(c, now, 0, &dir2, &mut unlinks, &Default::default()).unwrap();
+            blob_pressure_pass_with(c, now, 0, &dir2, &mut unlinks).unwrap();
             unlinks.flush();
         })
         .await;
@@ -403,8 +375,7 @@ mod tests {
             )
             .unwrap();
             let mut unlinks = UnlinkQueue::new();
-            blob_pressure_pass_with(c, now, target, &dir2, &mut unlinks, &Default::default())
-                .unwrap();
+            blob_pressure_pass_with(c, now, target, &dir2, &mut unlinks).unwrap();
             unlinks.flush();
         })
         .await;
@@ -425,79 +396,6 @@ mod tests {
         assert_eq!(b, 0, "the largest blob was not reclaimed first");
         assert_eq!(s, 1);
         assert_eq!(m, 1);
-
-        drop(db);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    /// A blob claimed by a protected event is not a pressure victim, even
-    /// when it sorts first. The unprotected blob goes instead.
-    #[tokio::test]
-    async fn blob_claimed_by_a_protected_event_survives_pressure() {
-        let dir = temp_dir("blob-pinned-claim");
-        init_dirs(&dir).unwrap();
-        let db = Db::open(&dir);
-
-        let pinned_blob = [0xa1u8; 32];
-        let loose_blob = [0xa2u8; 32];
-        let pinned_owner = [0x55u8; 32];
-
-        db.write(move |c| -> rusqlite::Result<()> {
-            for (hash, id, owner) in [
-                (pinned_blob, [0x61u8; 32], pinned_owner),
-                (loose_blob, [0x62u8; 32], [0u8; 32]),
-            ] {
-                c.execute(
-                    "INSERT INTO events(id, owner, collection, created_at, expires_at, data, size)
-                     VALUES (?1, ?2, 'c', 1, 9999999999, x'7b7d', 10)",
-                    rusqlite::params![&id[..], &owner[..]],
-                )?;
-                c.execute(
-                    "INSERT INTO blob_refs(hash, event_id) VALUES (?1, ?2)",
-                    rusqlite::params![&hash[..], &id[..]],
-                )?;
-                c.execute(
-                    "INSERT INTO blobs(hash, size, stored_at, expires_at)
-                     VALUES (?1, 20, 1, 9999999999)",
-                    rusqlite::params![&hash[..]],
-                )?;
-            }
-            // 40 charged bytes; events are uncharged here because the tier
-            // sweep only looks at claimed blobs.
-            crate::db::bump_counters(c, 20, 0, 40)
-        })
-        .await
-        .unwrap();
-
-        let policy = crate::store::policy::PolicyRules::test_owner(pinned_owner);
-
-        let now = crate::store::reaper::now();
-        let dir2 = dir.clone();
-        db.write(move |c| -> rusqlite::Result<()> {
-            let mut unlinks = UnlinkQueue::new();
-            // 60 charged bytes; target 50: deleting the loose 20-byte blob
-            // reaches it, and the protected one must not be touched.
-            blob_pressure_pass_with(c, now, 50, &dir2, &mut unlinks, &policy)?;
-            unlinks.flush();
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-        let (pinned_present, loose_present) = db
-            .read(move |c| {
-                let exists = |h: &[u8; 32]| -> i64 {
-                    c.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM blobs WHERE hash = ?1)",
-                        [&h[..]],
-                        |r| r.get(0),
-                    )
-                    .unwrap()
-                };
-                (exists(&pinned_blob), exists(&loose_blob))
-            })
-            .await;
-        assert_eq!(pinned_present, 1, "the protected claim was evicted");
-        assert_eq!(loose_present, 0, "the unprotected blob survived");
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);

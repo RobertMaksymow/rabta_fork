@@ -146,9 +146,7 @@ pub const MAX_ENVELOPE: usize = 100_000;
 pub const MAX_BLOB_REFS: usize = 8;
 /// Maximum event lifetime: `expires_at - created_at` must not exceed 400
 /// days. Compiled-in protocol constant — same in every build, with no
-/// config knob and no POLICY bypass: enforcement happens at ingest in
-/// `parse_and_verify`, before POLICY (eviction exemption only) is ever
-/// consulted.
+/// config knob: enforcement happens at ingest in `parse_and_verify`.
 pub const MAX_TTL_SECONDS: i64 = 400 * 86400;
 /// Latest representable `expires_at`: 9999-12-31T23:59:59Z. Timestamp
 /// sanity ceiling only (also the clamp eviction ranking applies to corrupt
@@ -159,8 +157,8 @@ pub const MIN_TTL_SECONDS: i64 = 60; // expires_at must be > created_at + 60s
 /// Clock-skew tolerance at ingest: `created_at` may be up to this many
 /// seconds in the server's future, and `expires_at` up to this many
 /// seconds in the server's past. Compiled-in protocol constant — same in
-/// every build, with no config knob and no POLICY bypass. Mirrors the
-/// sync-auth timestamp tolerance (`TIMESTAMP_TOLERANCE_SECS`).
+/// every build, with no config knob. Mirrors the sync-auth timestamp
+/// tolerance (`TIMESTAMP_TOLERANCE_SECS`).
 pub const CLOCK_SKEW_SECS: i64 = 60;
 /// An unclaimed blob lives 6 hours from its first upload. Reads do not
 /// extend it; claiming it from an event replaces this with the event's
@@ -290,10 +288,6 @@ fn open_reader(path: &Path) -> rusqlite::Result<Connection> {
 fn configure_connection(c: &Connection) {
     c.pragma_update(None, "synchronous", "NORMAL").ok();
     c.pragma_update(None, "temp_store", "MEMORY").ok();
-    // POLICY globs compile to `LIKE ... ESCAPE '\'` and must match
-    // case-sensitively; the node runs no other LIKE, so this is safe
-    // connection-wide.
-    c.pragma_update(None, "case_sensitive_like", true).ok();
     c.busy_timeout(std::time::Duration::from_secs(10)).ok();
 }
 

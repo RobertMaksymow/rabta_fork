@@ -44,13 +44,13 @@ Open [http://127.0.0.1:3232](http://127.0.0.1:3232) for the status dashboard, or
 - **Open reads, no auth.** Anyone who can reach the node can read everything and publish under any key they generate. `owner` identifies the author; it does not restrict access. Put internet-facing nodes behind HTTPS and an auth proxy.
 - **Encrypt client-side.** `data` in an event is stored as-is; blobs must be encrypted in a `RABTA1` container before upload.
 - **Temporary and bounded.** Events require `expires_at` more than 60 seconds and up to 400 days after `created_at` (±60s clock-skew tolerance). Unclaimed blobs expire in 6 hours (capped at 10% of `STORAGE`, max 100); claimed blobs inherit the latest live referencing event's `expires_at`.
-- **Pressure eviction.** Above `STORAGE` (clamped to 90% of free disk at boot), the reaper expires old records first, then evicts events by highest `reclaimable_bytes * remaining_hours` (protecting near-expiry data), then claimed blobs. `POLICY` exempts matching records from pressure eviction, not TTL expiry.
+- **Pressure eviction.** Above `STORAGE` (clamped to 90% of free disk at boot), the reaper expires old records first, then evicts events by highest `reclaimable_bytes * remaining_hours` (protecting near-expiry data), then claimed blobs.
 - **Node-wide battery.** Writes and sync draw from one shared 1,000,000-unit regenerating tank (`REGEN`/s; random 1,000–4,000 if unset). Below 750,000 sync pauses; at 0 writes return `429 battery_empty`. It is not a per-client quota.
 - **Not a database, backup, push server, or failover.** It is a best-effort store-and-forward relay.
 
 ## Configuration
 
-Set via environment variables or `/data/config.env` (`DATA` and `RUST_LOG` are environment-only): `PORT`, `DATA`, `STORAGE`, `POLICY`, `SYNC`, `REGEN`, `BITCOIN`, `RUST_LOG`. See [Configuration](api.md#configuration).
+Set via environment variables or `/data/config.env` (`DATA` and `RUST_LOG` are environment-only): `PORT`, `DATA`, `STORAGE`, `SYNC`, `REGEN`, `BITCOIN`, `RUST_LOG`. See [Configuration](api.md#configuration).
 
 ## Links
 

@@ -8,7 +8,6 @@ use rusqlite::Connection;
 use crate::config::Config;
 
 mod eviction;
-mod policy;
 mod sweep;
 
 pub(super) fn temp_dir(tag: &str) -> PathBuf {
@@ -73,28 +72,4 @@ pub(super) fn insert_blob_ref(c: &Connection, hash: u8, event_id: u8, size: i64)
     )
     .unwrap();
     crate::db::bump_counters(c, 0, size, size).unwrap();
-}
-
-pub(super) fn insert_event_in(
-    c: &Connection,
-    id: u8,
-    owner: [u8; 32],
-    collection: &str,
-    size: i64,
-    expires_at: i64,
-    labels: &[&str],
-) {
-    c.execute(
-        "INSERT INTO events(id, owner, collection, created_at, expires_at, data, size)
-         VALUES (?1, ?2, ?3, 1, ?4, x'', ?5)",
-        rusqlite::params![[id; 32], &owner[..], collection, expires_at, size],
-    )
-    .unwrap();
-    for l in labels {
-        c.execute(
-            "INSERT OR IGNORE INTO labels(event_id, label) VALUES (?1, ?2)",
-            rusqlite::params![[id; 32], l],
-        )
-        .unwrap();
-    }
 }

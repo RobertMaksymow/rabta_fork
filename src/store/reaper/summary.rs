@@ -1,8 +1,7 @@
-//! Eviction summaries and policy-byte accounting for `/api/v1/node`.
+//! Eviction summary for `/api/v1/node`.
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::config::Config;
 use crate::types::{EventId, Timestamp};
 
 use super::candidates::{MAX_REMAINING_HOURS, SOLE_CLAIMED_BLOB_BYTES};
@@ -13,7 +12,7 @@ use crate::db::MAX_EXPIRY_SECONDS;
 /// building the full victim list. Used by `/api/v1/node` and operator diagnostics.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EvictionSummary {
-    /// Live events that may be evicted (policy-exempt records excluded).
+    /// Live events that may be evicted.
     pub candidates: i64,
     /// Charged envelope bytes across those candidates.
     pub envelope_bytes: i64,
@@ -40,40 +39,27 @@ pub struct LargestEventCandidate {
 }
 
 /// Summarize the current eviction candidates in one scan.
-pub fn eviction_summary(c: &Connection, cfg: &Config) -> rusqlite::Result<EvictionSummary> {
-    let now = now();
+pub fn eviction_summary(c: &Connection) -> rusqlite::Result<EvictionSummary> {
     let sql = format!(
         "WITH victims AS (
              SELECT e.size AS envelope_size,
-                    e.size + {sole} AS footprint
-               FROM events e{where_clause}
+                    e.size + {SOLE_CLAIMED_BLOB_BYTES} AS footprint
+               FROM events e
          )
          SELECT COUNT(*),
                 COALESCE(SUM(envelope_size), 0),
                 COALESCE(SUM(footprint), 0)
-           FROM victims",
-        sole = SOLE_CLAIMED_BLOB_BYTES,
-        where_clause = cfg
-            .policy
-            .exclusion_where("e", now)
-            .map(|(w, _)| format!(" {w}"))
-            .unwrap_or_default()
+           FROM victims"
     );
 
-    let params: Vec<rusqlite::types::Value> = cfg
-        .policy
-        .rule_clause("e", false, 1, now)
-        .map(|(_, p)| p)
-        .unwrap_or_default();
-    let (candidates, envelope_bytes, footprint_bytes) =
-        c.query_row(&sql, rusqlite::params_from_iter(params.iter()), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-            ))
-        })?;
-    let largest_event = largest_event_candidate(c, cfg)?;
+    let (candidates, envelope_bytes, footprint_bytes) = c.query_row(&sql, [], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })?;
+    let largest_event = largest_event_candidate(c)?;
     let largest_footprint = largest_event
         .as_ref()
         .map(|e| e.reclaimable_bytes)
@@ -89,13 +75,8 @@ pub fn eviction_summary(c: &Connection, cfg: &Config) -> rusqlite::Result<Evicti
 
 /// Return the first event pressure eviction would consider, with the same
 /// burden and deterministic tie-breaking as `event_victims`.
-fn largest_event_candidate(
-    c: &Connection,
-    cfg: &Config,
-) -> rusqlite::Result<Option<LargestEventCandidate>> {
+fn largest_event_candidate(c: &Connection) -> rusqlite::Result<Option<LargestEventCandidate>> {
     let now = now();
-    // Integer literals only (never user input), so policy `?` holes keep
-    // their existing binding order. Mirrors `next_event_victim`.
     let remaining = format!(
         "MIN(MAX((MIN(e.expires_at, {MAX_EXPIRY_SECONDS}) - {now}) / 3600, 1), {MAX_REMAINING_HOURS})"
     );
@@ -106,7 +87,7 @@ fn largest_event_candidate(
                     (e.size + {sole}) AS reclaimable_bytes,
                     {remaining} AS remaining_hours,
                     ((e.size + {sole}) * {remaining}) AS weight
-               FROM events e{where_clause}
+               FROM events e
          )
          SELECT id, collection, envelope_bytes, blob_bytes, reclaimable_bytes,
                 created_at, expires_at, remaining_hours, weight
@@ -114,18 +95,8 @@ fn largest_event_candidate(
           ORDER BY weight DESC, reclaimable_bytes DESC, expires_at ASC, created_at ASC, id ASC
           LIMIT 1",
         sole = SOLE_CLAIMED_BLOB_BYTES,
-        where_clause = cfg
-            .policy
-            .exclusion_where("e", now)
-            .map(|(w, _)| format!(" {w}"))
-            .unwrap_or_default()
     );
-    let params: Vec<rusqlite::types::Value> = cfg
-        .policy
-        .rule_clause("e", false, 1, now)
-        .map(|(_, p)| p)
-        .unwrap_or_default();
-    c.query_row(&sql, rusqlite::params_from_iter(params.iter()), |r| {
+    c.query_row(&sql, [], |r| {
         Ok(LargestEventCandidate {
             id: r.get(0)?,
             collection: r.get(1)?,
@@ -139,46 +110,4 @@ fn largest_event_candidate(
         })
     })
     .optional()
-}
-
-/// Bytes held by policy-matching records: live envelopes plus the blobs their live
-/// events claim, each blob counted once. Used by /api/v1/node so an operator
-/// can see why a write was refused when only policy data remains.
-pub fn policy_bytes(c: &Connection, cfg: &Config) -> (i64, i64) {
-    if cfg.policy.is_empty() {
-        return (0, 0);
-    }
-    let now = now();
-    // Defensive: `is_empty()` returned above, but never unwrap on the
-    // invariant in case policy construction changes.
-    let Some((events_frag, events_params)) = cfg.policy.rule_clause("e", false, 1, now) else {
-        return (0, 0);
-    };
-    let events = c
-        .query_row(
-            &format!("SELECT COALESCE(SUM(size),0) FROM events e WHERE ({events_frag})"),
-            rusqlite::params_from_iter(events_params.iter()),
-            |r| r.get::<_, i64>(0),
-        )
-        .unwrap_or(0);
-
-    let Some((blobs_frag, blobs_params)) = cfg.policy.rule_clause("e2", false, 1, now) else {
-        return (events, 0);
-    };
-    let blobs = c
-        .query_row(
-            &format!(
-                "SELECT COALESCE(SUM(size),0) FROM blobs b
-                  WHERE EXISTS (
-                      SELECT 1 FROM blob_refs r
-                        JOIN events e2 ON e2.id = r.event_id
-                       WHERE r.hash = b.hash AND ({blobs_frag})
-                    )"
-            ),
-            rusqlite::params_from_iter(blobs_params.iter()),
-            |r| r.get::<_, i64>(0),
-        )
-        .unwrap_or(0);
-
-    (events, blobs)
 }

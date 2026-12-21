@@ -157,8 +157,6 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
         event_bytes,
         claimed_bytes,
         blob_bytes,
-        policy_events,
-        policy_blobs,
         eviction,
         unclaimed_count,
         peer_items,
@@ -175,8 +173,7 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
             });
             let (event_bytes, claimed_bytes) = crate::db::live_bytes(c);
             let blob_bytes = crate::db::blob_bytes(c);
-            let (policy_events, policy_blobs) = reaper::policy_bytes(c, &cfg_stats);
-            let eviction = reaper::eviction_summary(c, &cfg_stats).unwrap_or_default();
+            let eviction = reaper::eviction_summary(c).unwrap_or_default();
             let unclaimed_count = crate::store::blobs::unclaimed_stats(c)
                 .map(|(count, _)| count)
                 .unwrap_or(0);
@@ -247,8 +244,6 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
                 event_bytes,
                 claimed_bytes,
                 blob_bytes,
-                policy_events,
-                policy_blobs,
                 eviction,
                 unclaimed_count,
                 items,
@@ -302,9 +297,6 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
             configured_bytes: cfg.store_configured,
             clamped_to_free: cfg.storage_clamped,
             free_bytes: free,
-            policy_rules: cfg.policy.rule_count(),
-            policy_event_bytes: policy_events,
-            policy_blob_bytes: policy_blobs,
         },
         reaper: dto::StatsReaper {
             interval_s: reaper::REAPER_INTERVAL.as_secs(),

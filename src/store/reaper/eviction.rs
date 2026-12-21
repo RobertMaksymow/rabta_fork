@@ -32,11 +32,7 @@ pub(super) fn in_transaction<T>(
 /// charged usage is at or below `target`. Each iteration re-reads the
 /// authoritative combined counter, so eviction stops as soon as the needed
 /// space is free.
-pub(super) fn event_evict_to(
-    c: &Connection,
-    cfg: &Config,
-    target: i64,
-) -> rusqlite::Result<EvictionStats> {
+pub(super) fn event_evict_to(c: &Connection, target: i64) -> rusqlite::Result<EvictionStats> {
     let mut out = EvictionStats::default();
 
     let used0 = crate::db::used_bytes(c);
@@ -49,7 +45,7 @@ pub(super) fn event_evict_to(
     // turn a shared blob into a sole-claimed one, which changes the ranking
     // of the remaining candidates.
     while used > target {
-        let Some(victim) = next_event_victim(c, cfg)? else {
+        let Some(victim) = next_event_victim(c)? else {
             break;
         };
         let victim_now = now();
@@ -80,14 +76,6 @@ pub(super) fn event_evict_to(
         used = crate::db::used_bytes(c);
         out.events_evicted += 1;
     }
-    if used > target && out.events_evicted == 0 && !cfg.policy.is_empty() {
-        tracing::warn!(
-            used,
-            target,
-            rules = cfg.policy.rule_count(),
-            "over budget but only policy-exempt events remain; writes will be refused"
-        );
-    }
     out.bytes_reclaimed = (used0 - used).max(0) as u64;
     if out.events_evicted > 0 {
         tracing::info!(
@@ -111,15 +99,9 @@ pub(super) fn blob_evict_to(
     unlinks: &mut UnlinkQueue,
 ) -> EvictionStats {
     let mut out = EvictionStats::default();
-    let report = crate::store::blobs::blob_pressure_pass_with(
-        c,
-        now,
-        target,
-        &cfg.data_dir,
-        unlinks,
-        &cfg.policy,
-    )
-    .unwrap_or_default();
+    let report =
+        crate::store::blobs::blob_pressure_pass_with(c, now, target, &cfg.data_dir, unlinks)
+            .unwrap_or_default();
     out.blobs_evicted = report.blobs_removed as u64;
     out.bytes_reclaimed = report.blob_bytes.max(0) as u64;
     out
@@ -147,7 +129,7 @@ fn evict_pass_with(
     sync_cache(c);
 
     if used0.max(0) as u64 > cfg.watermark_bytes() {
-        let r = event_evict_to(c, cfg, cfg.target_bytes() as i64)?;
+        let r = event_evict_to(c, cfg.target_bytes() as i64)?;
         out.events_evicted += r.events_evicted;
         out.bytes_reclaimed += r.bytes_reclaimed;
     }

@@ -2,7 +2,6 @@
 
 use rusqlite::Connection;
 
-use crate::config::Config;
 use crate::db::MAX_EXPIRY_SECONDS;
 use crate::types::{EventId, Timestamp};
 
@@ -79,8 +78,7 @@ pub(super) const SOLE_CLAIMED_BLOB_BYTES: &str = "COALESCE((
 /// Remaining lifetime, not the original TTL: storage-time already paid is
 /// sunk, the forward burden is what pressure eviction should price. A blob
 /// shared with another live event frees no charged bytes when one claimant
-/// goes, so it is not counted. Events matching a `POLICY` rule are excluded
-/// entirely; TTL still expires them.
+/// goes, so it is not counted.
 ///
 /// Ties fall back to larger reclaimable footprint, sooner expiry, older
 /// created_at, then lower id, so eviction is deterministic.
@@ -88,25 +86,15 @@ pub(super) const SOLE_CLAIMED_BLOB_BYTES: &str = "COALESCE((
 /// Test-only reference implementation: the reaper itself deletes one victim at
 /// a time via [`next_event_victim`] and reports via [`largest_event_candidate`].
 #[cfg(test)]
-pub fn event_victims(c: &Connection, cfg: &Config) -> rusqlite::Result<Vec<EventVictim>> {
+pub fn event_victims(c: &Connection) -> rusqlite::Result<Vec<EventVictim>> {
     let now = now();
     let sql = format!(
-        "SELECT e.id, e.size, e.created_at, e.expires_at, {}
-           FROM events e{}",
-        SOLE_CLAIMED_BLOB_BYTES,
-        cfg.policy
-            .exclusion_where("e", now)
-            .map(|(w, _)| format!(" {w}"))
-            .unwrap_or_default()
+        "SELECT e.id, e.size, e.created_at, e.expires_at, {SOLE_CLAIMED_BLOB_BYTES}
+           FROM events e"
     );
-    let params: Vec<rusqlite::types::Value> = cfg
-        .policy
-        .rule_clause("e", false, 1, now)
-        .map(|(_, p)| p)
-        .unwrap_or_default();
 
     let mut stmt = c.prepare(&sql)?;
-    let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
+    let mut rows = stmt.query([])?;
     let mut victims = Vec::new();
     while let Some(r) = rows.next()? {
         let id_raw: Vec<u8> = r.get(0)?;
@@ -141,13 +129,8 @@ pub fn event_victims(c: &Connection, cfg: &Config) -> rusqlite::Result<Vec<Event
 /// storage-time burden with the same deterministic tie-breaking as
 /// `event_victims`. Recomputed per deletion so a blob that becomes
 /// sole-claimed by a surviving event is reflected immediately.
-pub(super) fn next_event_victim(
-    c: &Connection,
-    cfg: &Config,
-) -> rusqlite::Result<Option<EventVictim>> {
+pub(super) fn next_event_victim(c: &Connection) -> rusqlite::Result<Option<EventVictim>> {
     let now = now();
-    // `now` and the ceilings are formatted as integer literals (never user
-    // input) so the policy `?` holes keep their existing binding order.
     let remaining = format!(
         "MIN(MAX((MIN(e.expires_at, {MAX_EXPIRY_SECONDS}) - {now}) / 3600, 1), {MAX_REMAINING_HOURS})"
     );
@@ -158,25 +141,17 @@ pub(super) fn next_event_victim(
                     (e.size + {sole}) AS footprint,
                     {remaining} AS remaining_hours,
                     ((e.size + {sole}) * {remaining}) AS weight
-               FROM events e{where_clause}
+               FROM events e
+              WHERE length(e.id) = 32
          )
          SELECT id, envelope_size, blob_bytes, created_at, expires_at
            FROM victims
           ORDER BY weight DESC, footprint DESC, expires_at ASC, created_at ASC, id ASC
           LIMIT 1",
         sole = SOLE_CLAIMED_BLOB_BYTES,
-        where_clause = match cfg.policy.exclusion_where("e", now) {
-            Some((w, _)) => format!(" {w} AND length(e.id) = 32"),
-            None => " WHERE length(e.id) = 32".to_string(),
-        }
     );
-    let params: Vec<rusqlite::types::Value> = cfg
-        .policy
-        .rule_clause("e", false, 1, now)
-        .map(|(_, p)| p)
-        .unwrap_or_default();
     let mut stmt = c.prepare(&sql)?;
-    let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
+    let mut rows = stmt.query([])?;
     let Some(r) = rows.next()? else {
         return Ok(None);
     };

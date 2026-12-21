@@ -466,8 +466,8 @@ fn ttl_is_capped_at_400_days() {
         "ttl at the 400-day cap was rejected"
     );
 
-    // One second past the cap, and far beyond it: rejected. No config or
-    // POLICY bypass exists — this gate is the only ingest path.
+    // One second past the cap, and far beyond it: rejected. No config
+    // bypass exists — this gate is the only ingest path.
     for expires in [max_ttl + 1, now + 30 * 365 * 86400] {
         let err = match parse_and_verify(&signed_envelope(now, expires), now) {
             Ok(_) => panic!("ttl beyond the 400-day cap was accepted"),

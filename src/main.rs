@@ -133,20 +133,6 @@ async fn main() {
     tasks.push(access.handle);
     let state = api::Node::new(cfg.clone(), database.clone(), identity, access.tracker);
 
-    if !cfg.policy.is_empty() {
-        tracing::info!(
-            rules = cfg.policy.rule_count(),
-            global = cfg.policy.matches_everything(),
-            "records matching POLICY rules are exempt from pressure eviction"
-        );
-        if cfg.policy.matches_everything() {
-            tracing::warn!(
-                "POLICY configures a rule that matches every record; writes will \
-                 be refused once the store fills with policy-exempt data"
-            );
-        }
-    }
-
     if !cfg.sync_nodes.is_empty() {
         tracing::info!(
             nodes = cfg.sync_nodes.len(),
