@@ -101,9 +101,7 @@ export default {
         <nav class="foot-social" aria-label="Links">
           <a href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">&#8599;</span></a>
           <a href="https://github.com/besoeasy/rabta/pkgs/container/rabta" target="_blank" rel="noopener noreferrer">Container <span aria-hidden="true">&#8599;</span></a>
-          <a href="https://github.com/besoeasy/rabta/releases" target="_blank" rel="noopener noreferrer">Releases <span aria-hidden="true">&#8599;</span></a>
           <a href="https://github.com/besoeasy/rabta/blob/main/api.md" target="_blank" rel="noopener noreferrer">API reference <span aria-hidden="true">&#8599;</span></a>
-          <a href="https://github.com/besoeasy/rabta/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License <span aria-hidden="true">&#8599;</span></a>
         </nav>
       </div>
       <div class="foot-bar">
