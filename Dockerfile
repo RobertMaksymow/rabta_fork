@@ -1,17 +1,17 @@
 # syntax=docker/dockerfile:1
-FROM rust:1-slim AS builder
+FROM rust:1-alpine AS builder
+RUN apk add --no-cache build-base
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY ui ./ui
 COPY src ./src
 RUN cargo build --release --locked
 
-FROM debian:bookworm-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates wget \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 1000 rabta \
-    && install -d -o rabta -g rabta /data
+FROM alpine:3
+RUN apk add --no-cache ca-certificates \
+    && adduser -D -u 1000 rabta \
+    && mkdir -p /data \
+    && chown rabta:rabta /data
 COPY --from=builder /src/target/release/rabta /usr/local/bin/rabta
 WORKDIR /data
 VOLUME /data
